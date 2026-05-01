@@ -1,0 +1,76 @@
+import json
+import re
+import logging
+import httpx
+
+logger = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = """你是一位汽车产品分析师。请分析以下车主口碑文本，从中提取买点（优点）和槽点（缺点）标签。
+
+规则：
+1. 标签不超过8个字，使用汽车行业通用表述（如"用电成本低""高速隔音差"）
+2. 只提取有明确评价倾向的内容，忽略纯客观事实描述
+3. 每个标签附带 0-1 之间的置信度和原始句子片段
+4. 输出严格JSON格式，不要包含任何其他文字
+
+示例输出：
+{"pros":[{"tag":"用电成本极低","confidence":0.95,"source":"电费才花了三百多块钱"}],"cons":[{"tag":"高速隔音差","confidence":0.90,"source":"胎噪和风噪就比较明显"}]}"""
+
+
+class LLMClient:
+    def __init__(self, base_url: str = "https://api.deepseek.com/anthropic",
+                 api_key: str = "", model: str = "deepseek-v4-pro"):
+        self.base_url = base_url
+        self.api_key = api_key
+        self.model = model
+
+    def build_prompt(self, best_review: str, worst_review: str) -> str:
+        return f"""最满意：
+{best_review}
+
+最不满意：
+{worst_review}"""
+
+    def parse_response(self, response_text: str) -> dict:
+        text = response_text.strip()
+        code_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.DOTALL)
+        if code_match:
+            text = code_match.group(1).strip()
+        brace_match = re.search(r'\{.*\}', text, re.DOTALL)
+        if brace_match:
+            text = brace_match.group(0)
+        try:
+            data = json.loads(text)
+            return {"pros": data.get("pros", []), "cons": data.get("cons", [])}
+        except json.JSONDecodeError as e:
+            logger.warning(f"Failed to parse LLM JSON: {e}\nRaw: {text[:200]}")
+            return {"pros": [], "cons": []}
+
+    async def analyze(self, best_review: str, worst_review: str) -> dict:
+        import asyncio
+        user_prompt = self.build_prompt(best_review, worst_review)
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        body = {
+            "model": self.model,
+            "max_tokens": 1024,
+            "temperature": 0,
+            "system": SYSTEM_PROMPT,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{self.base_url}/v1/messages", headers=headers, json=body,
+            )
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After", "5")
+                logger.warning(f"Rate limited, waiting {retry_after}s")
+                await asyncio.sleep(int(retry_after))
+                return await self.analyze(best_review, worst_review)
+            response.raise_for_status()
+            data = response.json()
+            content = data["content"][0]["text"]
+            return self.parse_response(content)
