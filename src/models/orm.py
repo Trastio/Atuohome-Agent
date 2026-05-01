@@ -28,6 +28,7 @@ class ReviewTag(Base):
     review_id = Column(String, ForeignKey("owner_reviews.review_id"), nullable=False, index=True)
     owner_id = Column(String, nullable=False)
     model_full_name = Column(String, nullable=False)
+    model_id = Column(String, nullable=False, index=True)
     tag_name = Column(String, nullable=False)
     sentiment = Column(String, nullable=False)  # "pro" or "con"
     source_text = Column(String, nullable=True)

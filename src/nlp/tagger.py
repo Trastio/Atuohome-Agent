@@ -20,14 +20,14 @@ class ReviewTagger:
         return pending
 
     async def tag_one(self, review_id: str, owner_id: str, model_full_name: str,
-                      best_review: str, worst_review: str) -> list[dict]:
+                      model_id: str, best_review: str, worst_review: str) -> list[dict]:
         for attempt in range(self.max_retries):
             result = await self.llm.analyze(best_review, worst_review)
             tags = []
             for p in result.get("pros", []):
                 tags.append({
                     "review_id": review_id, "owner_id": owner_id,
-                    "model_full_name": model_full_name,
+                    "model_full_name": model_full_name, "model_id": model_id,
                     "tag_name": p["tag"], "sentiment": "pro",
                     "source_text": p.get("source", ""),
                     "confidence": p.get("confidence", 0.0),
@@ -35,7 +35,7 @@ class ReviewTagger:
             for c in result.get("cons", []):
                 tags.append({
                     "review_id": review_id, "owner_id": owner_id,
-                    "model_full_name": model_full_name,
+                    "model_full_name": model_full_name, "model_id": model_id,
                     "tag_name": c["tag"], "sentiment": "con",
                     "source_text": c.get("source", ""),
                     "confidence": c.get("confidence", 0.0),
@@ -54,7 +54,8 @@ class ReviewTagger:
             await asyncio.sleep(self.interval)
             tags = await self.tag_one(
                 review.review_id, review.owner_id or "匿名车主",
-                review.model_full_name, review.best_review_text, review.worst_review_text,
+                review.model_full_name, review.model_id,
+                review.best_review_text, review.worst_review_text,
             )
             for t in tags:
                 session.add(ReviewTag(**t))

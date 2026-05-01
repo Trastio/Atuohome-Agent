@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from datetime import date, datetime
 from typing import Optional
 
@@ -29,6 +29,7 @@ class ReviewTagOut(BaseModel):
 
 
 class ReviewOut(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     review_id: str
     owner_id: str
     model_full_name: str
@@ -41,6 +42,7 @@ class ReviewOut(BaseModel):
 
 
 class ReviewListResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     model_id: str
     total: int
     page: int
@@ -55,6 +57,7 @@ class TagAggregation(BaseModel):
 
 
 class AnalysisResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     model_id: str
     model_name: str
     review_count: int
@@ -64,6 +67,7 @@ class AnalysisResponse(BaseModel):
 
 
 class VisualizationResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     model_id: str
     model_name: str
     review_count: int

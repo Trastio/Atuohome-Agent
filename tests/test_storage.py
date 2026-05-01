@@ -65,7 +65,7 @@ class TestStorage:
 
         tag = ReviewTag(
             review_id="k_tag_test", owner_id="车主A",
-            model_full_name="X", tag_name="省油",
+            model_full_name="X", model_id="1", tag_name="省油",
             sentiment="pro", source_text="很省油", confidence=0.9,
         )
         db_session.add(tag)
