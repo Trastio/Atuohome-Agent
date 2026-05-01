@@ -32,9 +32,9 @@ async def _run_collect_and_tag(task_id: str, input_str: str, max_pages: int | No
         fetcher = ReviewFetcher(headless=True)
         collector = ReviewCollector(fetcher)
         llm = LLMClient(
-            base_url=_get_env("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic"),
-            api_key=_get_env("ANTHROPIC_AUTH_TOKEN", ""),
-            model=_get_env("ANTHROPIC_MODEL", "deepseek-v4-pro"),
+            base_url=_get_env("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+            api_key=_get_env("DASHSCOPE_API_KEY", ""),
+            model=_get_env("LLM_MODEL", "qwen-max"),
         )
         tagger = ReviewTagger(llm, interval=1.5)
 

@@ -18,8 +18,8 @@ SYSTEM_PROMPT = """你是一位汽车产品分析师。请分析以下车主口�
 
 
 class LLMClient:
-    def __init__(self, base_url: str = "https://api.deepseek.com/anthropic",
-                 api_key: str = "", model: str = "deepseek-v4-pro"):
+    def __init__(self, base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                 api_key: str = "", model: str = "qwen-max"):
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
@@ -50,20 +50,21 @@ class LLMClient:
         import asyncio
         user_prompt = self.build_prompt(best_review, worst_review)
         headers = {
-            "x-api-key": self.api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
         }
         body = {
             "model": self.model,
             "max_tokens": 1024,
             "temperature": 0,
-            "system": SYSTEM_PROMPT,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
-                f"{self.base_url}/v1/messages", headers=headers, json=body,
+                f"{self.base_url}/chat/completions", headers=headers, json=body,
             )
             if response.status_code == 429:
                 retry_after = response.headers.get("Retry-After", "5")
@@ -72,5 +73,5 @@ class LLMClient:
                 return await self.analyze(best_review, worst_review)
             response.raise_for_status()
             data = response.json()
-            content = data["content"][0]["text"]
+            content = data["choices"][0]["message"]["content"]
             return self.parse_response(content)
