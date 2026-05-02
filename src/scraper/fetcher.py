@@ -47,23 +47,25 @@ class ReviewFetcher:
 
     async def fetch_page(self, url: str, retries: int = 3) -> str:
         browser = await self._ensure_browser()
+        last_error = None
         for attempt in range(retries):
+            context = await browser.new_context(
+                user_agent=self.random_ua(),
+                viewport=self.random_viewport(),
+            )
             try:
-                context = await browser.new_context(
-                    user_agent=self.random_ua(),
-                    viewport=self.random_viewport(),
-                )
                 page = await context.new_page()
                 await page.goto(url, wait_until="networkidle", timeout=30000)
                 content = await page.content()
-                await context.close()
                 return content
             except Exception as e:
+                last_error = e
                 logger.warning(f"Fetch attempt {attempt + 1}/{retries} failed: {e}")
                 if attempt < retries - 1:
                     await asyncio.sleep(2 ** attempt * 2)
-                else:
-                    raise RuntimeError(f"Failed to fetch {url}: {e}")
+            finally:
+                await context.close()
+        raise RuntimeError(f"Failed to fetch {url}: {last_error}")
 
     async def close(self):
         if self._browser:

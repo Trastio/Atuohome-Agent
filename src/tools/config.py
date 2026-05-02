@@ -1,4 +1,5 @@
 """车型配置查询与对比工具"""
+import asyncio
 import logging
 from src.scraper.fetcher import get_shared_fetcher
 
@@ -127,9 +128,8 @@ async def compare_configs(model_ids: list[str]) -> dict:
     if len(model_ids) < 2 or len(model_ids) > 4:
         return {"error": "请提供 2-4 个车型 ID", "model_ids": model_ids}
 
-    configs = {}
-    for mid in model_ids:
-        configs[mid] = await get_config(mid)
+    results = await asyncio.gather(*[get_config(mid) for mid in model_ids])
+    configs = dict(zip(model_ids, results))
 
     diff = {}
     for cfg in configs.values():
