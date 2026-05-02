@@ -86,10 +86,11 @@ async def get_segment(model_id: str) -> dict:
     """获取车型细分市场信息（级别、价格带、竞品列表）"""
     return {
         "model_id": model_id,
-        "segment": "需从车型详情页解析",
-        "price_range": "需从车型详情页解析",
+        "status": "unavailable",
+        "segment": None,
+        "price_range": None,
         "competitors": [],
-        "note": "此功能依赖汽车之家细分市场数据，当前返回占位，需后续完善",
+        "note": "细分市场数据暂不可用，此功能依赖汽车之家细分市场页面解析，尚未实现。当前返回占位数据，请勿基于此数据做决策。",
     }
 
 

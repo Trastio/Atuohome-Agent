@@ -5,12 +5,17 @@ from src.models.orm import OwnerReview, ReviewTag
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_CONCURRENCY = 3
+
 
 class ReviewTagger:
-    def __init__(self, llm_client: LLMClient, interval: float = 1.5, max_retries: int = 2):
+    def __init__(self, llm_client: LLMClient, interval: float = 1.5, max_retries: int = 2,
+                 concurrency: int = DEFAULT_CONCURRENCY):
         self.llm = llm_client
         self.interval = interval
         self.max_retries = max_retries
+        self.concurrency = concurrency
+        self._semaphore = asyncio.Semaphore(concurrency)
 
     def get_pending_reviews(self, session):
         tagged_ids = session.query(ReviewTag.review_id).distinct().subquery()
@@ -47,19 +52,35 @@ class ReviewTagger:
                 await asyncio.sleep(1)
         return []
 
-    async def tag_batch(self, session) -> int:
-        pending = self.get_pending_reviews(session)
-        total = 0
-        for review in pending:
+    async def _tag_one_and_save(self, review) -> int:
+        """Tag a single review and save to DB, with concurrency control."""
+        async with self._semaphore:
             await asyncio.sleep(self.interval)
             tags = await self.tag_one(
                 review.review_id, review.owner_id or "匿名车主",
                 review.model_full_name, review.model_id,
                 review.best_review_text, review.worst_review_text,
             )
-            for t in tags:
-                session.add(ReviewTag(**t))
-            session.commit()
-            total += len(tags)
+            from src.storage.db import session_scope
+            with session_scope() as session:
+                for t in tags:
+                    session.add(ReviewTag(**t))
+                session.commit()
             logger.info(f"Tagged {review.review_id}: {len(tags)} tags")
+            return len(tags)
+
+    async def tag_batch(self) -> int:
+        """批量标注所有待处理口碑。使用并发控制（默认 {concurrency} 并发），每 review 独立 commit。"""
+        from src.storage.db import session_scope
+        with session_scope() as session:
+            pending = self.get_pending_reviews(session)
+
+        tasks = [self._tag_one_and_save(review) for review in pending]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        total = 0
+        for r in results:
+            if isinstance(r, int):
+                total += r
+            elif isinstance(r, Exception):
+                logger.error(f"Tag batch error: {r}")
         return total

@@ -108,11 +108,11 @@ class TestSessionManager:
     def test_get_or_create_preference(self):
         pref = self.manager.get_preference("user_x")
         assert pref.user_id == "user_x"
-        assert sum(pref.dimension_weights_dict.values()) == pytest.approx(1.0)
+        assert sum(pref.dimension_weights.values()) == pytest.approx(1.0)
 
     def test_update_preference(self):
         self.manager.update_preference("user_x", budget_max=200000,
                                         dimension_weights={"续航": 0.5, "安全": 0.2, "舒适": 0.1, "颜值": 0.1, "性价比": 0.1})
         pref = self.manager.get_preference("user_x")
         assert pref.budget_max == 200000
-        assert pref.dimension_weights_dict["续航"] == 0.5
+        assert pref.dimension_weights["续航"] == 0.5

@@ -1,5 +1,6 @@
 import inspect
 import json
+import typing
 from typing import Callable, Awaitable, Optional
 
 
@@ -19,18 +20,28 @@ class ToolDef:
         properties = {}
         required = []
 
+        # Parse :param lines from docstring
+        param_docs = {}
+        if func.__doc__:
+            for line in func.__doc__.split("\n"):
+                stripped = line.strip()
+                if stripped.startswith(":param"):
+                    parts = stripped.split(":", 2)
+                    if len(parts) >= 3:
+                        param_name = parts[1].replace("param", "").strip()
+                        param_doc = parts[2].strip()
+                        param_docs[param_name] = param_doc
+
         for param_name, param in sig.parameters.items():
             if param_name in ("self", "cls"):
                 continue
-            param_type = "string"
-            if param.annotation is int:
-                param_type = "integer"
-            elif param.annotation is float:
-                param_type = "number"
-            elif param.annotation is bool:
-                param_type = "boolean"
 
-            properties[param_name] = {"type": param_type, "description": param_name}
+            param_type, items_type = cls._infer_type(param.annotation)
+            prop = {"type": param_type, "description": param_docs.get(param_name, param_name)}
+            if items_type:
+                prop["items"] = {"type": items_type}
+            properties[param_name] = prop
+
             if param.default is inspect.Parameter.empty:
                 required.append(param_name)
 
@@ -39,6 +50,28 @@ class ToolDef:
             parameters["required"] = required
 
         return cls(name=name, description=description, parameters=parameters, func=func)
+
+    @staticmethod
+    def _infer_type(annotation) -> tuple[str, str | None]:
+        """Return (json_type, items_type) for a Python annotation."""
+        if annotation is inspect.Parameter.empty:
+            return ("string", None)
+        if annotation is int:
+            return ("integer", None)
+        if annotation is float:
+            return ("number", None)
+        if annotation is bool:
+            return ("boolean", None)
+        origin = typing.get_origin(annotation)
+        if origin is list:
+            args = typing.get_args(annotation)
+            if args:
+                inner, _ = ToolDef._infer_type(args[0])
+                return ("array", inner)
+            return ("array", "string")
+        if origin is dict:
+            return ("object", None)
+        return ("string", None)
 
     def to_openai_tool(self) -> dict:
         return {

@@ -48,7 +48,7 @@ class LLMClient:
             logger.warning(f"Failed to parse LLM JSON: {e}\nRaw: {text[:200]}")
             return {"pros": [], "cons": []}
 
-    async def analyze(self, best_review: str, worst_review: str) -> dict:
+    async def analyze(self, best_review: str, worst_review: str, max_retries: int = 3) -> dict:
         import asyncio
         user_prompt = self.build_prompt(best_review, worst_review)
         headers = {
@@ -64,16 +64,20 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
         }
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                f"{self.base_url}/chat/completions", headers=headers, json=body,
-            )
-            if response.status_code == 429:
-                retry_after = response.headers.get("Retry-After", "5")
-                logger.warning(f"Rate limited, waiting {retry_after}s")
-                await asyncio.sleep(int(retry_after))
-                return await self.analyze(best_review, worst_review)
-            response.raise_for_status()
-            data = response.json()
-            content = data["choices"][0]["message"]["content"]
-            return self.parse_response(content)
+
+        for attempt in range(max_retries):
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions", headers=headers, json=body,
+                )
+                if response.status_code == 429:
+                    retry_after = int(response.headers.get("Retry-After", "5"))
+                    logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
+                    await asyncio.sleep(retry_after)
+                    if attempt == max_retries - 1:
+                        return {"pros": [], "cons": [], "error": "rate_limited"}
+                    continue
+                response.raise_for_status()
+                data = response.json()
+                content = data["choices"][0]["message"]["content"]
+                return self.parse_response(content)

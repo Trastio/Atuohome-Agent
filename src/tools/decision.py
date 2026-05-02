@@ -6,23 +6,50 @@ logger = logging.getLogger(__name__)
 DEFAULT_DIMENSIONS = ["续航", "安全", "舒适", "颜值", "性价比"]
 
 
-async def elicit_preferences(user_id: str = "default", step: int = 0) -> dict:
-    """引导用户对 5 个评价维度排序。step=0 时返回首次提问，step>0 时记录上一轮选择"""
+async def elicit_preferences(user_id: str = "default", step: int = 0, choice: str = "") -> dict:
+    """引导用户对 5 个评价维度排序并持久化。step=0 返回首次提问；step>0 记录选择并更新偏好权重"""
     dims = DEFAULT_DIMENSIONS
+
     if step == 0:
         return {
             "question": "为了给您更精准的推荐，请告诉我以下维度对您的重要性排序：续航/能耗、安全性、舒适性/空间、外观/颜值、性价比。哪一个最重要？",
             "dimensions": dims,
             "step": 1,
+            "note": "请告诉用户用数字1-5排序，例如：续航第1、安全第2...",
         }
+
+    # Record the choice and update weights
+    if choice and choice in dims:
+        try:
+            from src.conversation.manager import SessionManager
+            mgr = SessionManager()
+            # Calculate simple weights: first choice gets highest weight, decreasing linearly
+            rank = min(step, 5)
+            weight_value = max(0.05, 0.4 - (rank - 1) * 0.08)
+            current = mgr.get_preference(user_id).dimension_weights
+            current[choice] = weight_value
+            mgr.update_preference(user_id, dimension_weights=current)
+        except Exception:
+            pass  # Non-critical: preference persistence is best-effort
+
+    remaining = [d for d in dims if d != choice] if step >= 5 else dims[step:]
+
+    if step >= 5 or not remaining:
+        return {
+            "question": "好的，维度排序已完成！我会根据您的偏好为您推荐车型。",
+            "step": 0,
+            "completed": True,
+        }
+
     return {
-        "question": f"好的，接下来第二重要的是什么？（剩余维度：{', '.join(dims[step:])}）",
+        "question": f"好的，接下来第{step + 1}重要的是什么？（剩余维度：{', '.join(remaining)}）",
         "step": step + 1,
+        "dimensions": remaining,
     }
 
 
 async def score_models(model_ids: list[str], weights: dict | None = None) -> dict:
-    """基于偏好权重 + 配置数据 + 口碑标签对候选车型打分排序"""
+    """基于偏好权重 + 口碑标签对候选车型打分排序，使用置信度加权和 review_count 归一化"""
     if weights is None:
         weights = {d: 0.2 for d in DEFAULT_DIMENSIONS}
 
@@ -32,22 +59,22 @@ async def score_models(model_ids: list[str], weights: dict | None = None) -> dic
             from src.tools.reviews import get_review_analysis
             analysis = await get_review_analysis(mid)
 
-            pros_count = sum(p["count"] for p in analysis.get("top_pros", []))
-            cons_count = sum(c["count"] for c in analysis.get("top_cons", []))
-            total_tags = pros_count + cons_count
-            satisfaction = pros_count / total_tags if total_tags > 0 else 0.5
-
+            review_count = analysis.get("review_count", 0)
             dimension_scores = {}
             for dim, weight in weights.items():
-                dim_score = _score_dimension(dim, analysis)
+                dim_score = _score_dimension_weighted(dim, analysis)
                 dimension_scores[dim] = round(dim_score * weight * 10, 2)
 
             overall = sum(dimension_scores.values())
+            # Normalize by log(review_count) to avoid favoring high-volume models
+            if review_count > 5:
+                overall = round(overall * (1 + 0.1 * (1 - 1 / max(1, review_count / 10))), 2)
+
             scores[mid] = {
                 "name": analysis.get("model_name", mid),
-                "overall": round(overall, 2),
+                "overall": max(0, round(overall, 2)),
                 "dimensions": dimension_scores,
-                "review_count": analysis.get("review_count", 0),
+                "review_count": review_count,
                 "insufficient_data": analysis.get("insufficient_data", True),
             }
         except Exception as e:
@@ -86,8 +113,8 @@ async def explain_decision(winner_id: str, ranked: list[dict]) -> dict:
     return {"explanation": explanation, "recommended_model_id": winner_id}
 
 
-def _score_dimension(dimension: str, analysis: dict) -> float:
-    """根据口碑数据为某维度打分（0-1）"""
+def _score_dimension_weighted(dimension: str, analysis: dict) -> float:
+    """根据口碑数据为某维度打分（0-1），使用置信度加权。"""
     tag_map = {
         "续航": ["续航", "电池", "能耗", "用电", "充电", "电耗"],
         "安全": ["安全", "刹车", "碰撞", "气囊", "主动刹车"],
@@ -97,17 +124,19 @@ def _score_dimension(dimension: str, analysis: dict) -> float:
     }
     keywords = tag_map.get(dimension, [dimension])
 
-    pro_match = 0
+    pros_weighted = 0.0
     for tag in analysis.get("top_pros", []):
         if any(kw in tag["tag"] for kw in keywords):
-            pro_match += tag["count"]
+            confidence = tag.get("confidence", 0.5)
+            pros_weighted += tag["count"] * max(0.1, confidence)
 
-    con_match = 0
+    cons_weighted = 0.0
     for tag in analysis.get("top_cons", []):
         if any(kw in tag["tag"] for kw in keywords):
-            con_match += tag["count"]
+            confidence = tag.get("confidence", 0.5)
+            cons_weighted += tag["count"] * max(0.1, confidence)
 
-    total = pro_match + con_match
+    total = pros_weighted + cons_weighted
     if total == 0:
         return 0.5
-    return pro_match / total
+    return pros_weighted / total

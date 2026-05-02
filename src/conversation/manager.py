@@ -1,11 +1,22 @@
 import json
 import uuid
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from sqlalchemy.dialects.sqlite import insert
 from src.storage.db import session_scope
 from src.models.orm import Conversation, UserPreference
 from src.agent.prompts import ALL_PROMPTS
+
+
+@dataclass
+class PreferenceDTO:
+    user_id: str = "default"
+    budget_max: int | None = None
+    budget_min: int | None = None
+    segments: list = field(default_factory=list)
+    energy_types: list = field(default_factory=list)
+    dimension_weights: dict = field(default_factory=lambda: {"续航": 0.2, "安全": 0.2, "舒适": 0.2, "颜值": 0.2, "性价比": 0.2})
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +43,7 @@ class SessionManager:
             conv = session.query(Conversation).filter_by(session_id=session_id).first()
             if conv is None or conv.is_expired:
                 return None
-            conv.last_active_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            conv.last_active_at = datetime.now(timezone.utc)
             session.commit()
             msgs = conv.messages_list
         return msgs
@@ -45,14 +56,21 @@ class SessionManager:
                 conv.set_messages(truncated)
                 session.commit()
 
-    def get_preference(self, user_id: str) -> UserPreference:
+    def get_preference(self, user_id: str) -> PreferenceDTO:
         with session_scope() as session:
             pref = session.query(UserPreference).filter_by(user_id=user_id).first()
             if pref is None:
                 pref = UserPreference(user_id=user_id)
                 session.add(pref)
                 session.commit()
-        return pref
+            return PreferenceDTO(
+                user_id=pref.user_id,
+                budget_max=pref.budget_max,
+                budget_min=pref.budget_min,
+                segments=pref.segments or [],
+                energy_types=pref.energy_types or [],
+                dimension_weights=pref.dimension_weights_dict,
+            )
 
     def update_preference(self, user_id: str, **kwargs):
         if "dimension_weights" in kwargs and kwargs["dimension_weights"]:
@@ -69,7 +87,7 @@ class SessionManager:
             session.execute(stmt)
             session.commit()
 
-    def _inject_preferences(self, prompt: str, pref: UserPreference) -> str:
+    def _inject_preferences(self, prompt: str, pref: PreferenceDTO) -> str:
         parts = [prompt]
         if pref.budget_max:
             parts.append(f"\n用户偏好：预算 {pref.budget_min or 0}-{pref.budget_max} 元")
@@ -77,7 +95,7 @@ class SessionManager:
             parts.append(f"车型偏好：{', '.join(pref.segments)}")
         if pref.energy_types:
             parts.append(f"能源偏好：{', '.join(pref.energy_types)}")
-        weights = pref.dimension_weights_dict
+        weights = pref.dimension_weights
         if weights:
             sorted_weights = sorted(weights.items(), key=lambda x: x[1], reverse=True)
             parts.append(f"评价权重：{' > '.join(f'{k}({v:.0%})' for k, v in sorted_weights)}")

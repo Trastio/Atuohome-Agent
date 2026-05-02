@@ -1,5 +1,6 @@
 """口碑工具：封装已有采集、分析、搜索能力"""
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +57,11 @@ async def get_review_analysis(model_id: str, top_n: int = 10) -> dict:
 
 
 async def search_reviews(model_id: str, keyword: str) -> dict:
-    """在已采集口碑中搜索关键词，返回相关原文片段"""
+    """在已采集口碑中搜索关键词，使用 jieba 分词 + LIKE 组合匹配返回相关原文片段"""
     try:
         from src.storage.db import session_scope
         from src.models.orm import OwnerReview
+        import jieba
 
         with session_scope() as session:
             reviews = session.query(OwnerReview).filter(
@@ -68,27 +70,47 @@ async def search_reviews(model_id: str, keyword: str) -> dict:
                 (OwnerReview.worst_review_text.contains(keyword))
             ).limit(20).all()
 
+        # Also search by jieba tokens for better Chinese matching
+        tokens = list(jieba.cut(keyword))
+        if len(tokens) > 1:
+            with session_scope() as session:
+                for token in tokens:
+                    if len(token) < 2:
+                        continue
+                    extra = session.query(OwnerReview).filter(
+                        OwnerReview.model_id == model_id,
+                        ~OwnerReview.review_id.in_([r.review_id for r in reviews]),
+                        (OwnerReview.best_review_text.contains(token)) |
+                        (OwnerReview.worst_review_text.contains(token))
+                    ).limit(10).all()
+                    reviews.extend(extra)
+
         results = []
+        seen = set()
         for r in reviews:
+            if r.review_id in seen:
+                continue
+            seen.add(r.review_id)
             snippet = ""
-            if keyword in (r.best_review_text or ""):
-                idx = r.best_review_text.index(keyword)
-                start = max(0, idx - 20)
-                end = min(len(r.best_review_text), idx + len(keyword) + 30)
-                snippet = "..." + r.best_review_text[start:end] + "..."
-            elif keyword in (r.worst_review_text or ""):
-                idx = r.worst_review_text.index(keyword)
-                start = max(0, idx - 20)
-                end = min(len(r.worst_review_text), idx + len(keyword) + 30)
-                snippet = "..." + r.worst_review_text[start:end] + "..."
+            for field in [r.best_review_text, r.worst_review_text]:
+                text = field or ""
+                for kw in [keyword] + [t for t in tokens if len(t) >= 2]:
+                    if kw in text:
+                        idx = text.index(kw)
+                        start = max(0, idx - 20)
+                        end = min(len(text), idx + len(kw) + 30)
+                        snippet = "..." + text[start:end] + "..."
+                        break
+                if snippet:
+                    break
 
             results.append({
                 "owner_id": r.owner_id or "匿名车主",
                 "model_full_name": r.model_full_name,
-                "snippet": snippet,
+                "snippet": snippet or (r.best_review_text or r.worst_review_text)[:80] + "...",
             })
 
-        return {"results": results, "keyword": keyword, "model_id": model_id, "count": len(results)}
+        return {"results": results[:30], "keyword": keyword, "model_id": model_id, "count": len(results[:30])}
     except Exception as e:
         logger.error(f"search_reviews error: {e}")
         return {"error": str(e), "keyword": keyword}

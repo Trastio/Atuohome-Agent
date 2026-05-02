@@ -40,7 +40,7 @@ class Conversation(Base):
 
     session_id = Column(String, primary_key=True)
     user_id = Column(String, nullable=False, default="default")
-    messages = Column(String, nullable=False, default="[]")  # JSON string
+    messages = Column(JSON, nullable=False, default=list)
     created_at = Column(DateTime, default=func.now())
     last_active_at = Column(DateTime, default=func.now())
 
@@ -49,20 +49,20 @@ class Conversation(Base):
         from datetime import datetime, timedelta, timezone
         if self.last_active_at is None:
             return False
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        last = self.last_active_at.replace(tzinfo=None) if self.last_active_at.tzinfo else self.last_active_at
+        now = datetime.now(timezone.utc)
+        last = self.last_active_at
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
         return now - last > timedelta(hours=24)
 
     @property
     def messages_list(self) -> list:
-        import json
-        return json.loads(self.messages)
+        return self.messages if isinstance(self.messages, list) else []
 
     def set_messages(self, msgs: list):
-        import json
         from datetime import datetime, timezone
-        self.messages = json.dumps(msgs, ensure_ascii=False)
-        self.last_active_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        self.messages = msgs
+        self.last_active_at = datetime.now(timezone.utc)
 
 
 class UserPreference(Base):

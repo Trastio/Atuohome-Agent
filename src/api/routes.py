@@ -6,6 +6,7 @@ from src.api.schemas import (
     FetchRequest, FetchResponse, TaskStatus, ReviewListResponse, ReviewOut,
     ReviewTagOut, AnalysisResponse, TagAggregation, VisualizationResponse,
 )
+from src.api.task_store import create_task, get_task, update_task
 from src.storage.db import session_scope
 from src.models.orm import OwnerReview, ReviewTag
 from src.scraper.fetcher import get_shared_fetcher
@@ -17,8 +18,6 @@ from src.visualization.dashboard import build_dashboard_data
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)
 
-_task_store: dict[str, dict] = {}
-
 
 def _get_env(key: str, default: str = "") -> str:
     return os.environ.get(key, default)
@@ -26,8 +25,7 @@ def _get_env(key: str, default: str = "") -> str:
 
 async def _run_collect_and_tag(task_id: str, input_str: str, max_pages: int | None):
     try:
-        _task_store[task_id]["status"] = "running"
-        _task_store[task_id]["progress"] = "正在初始化..."
+        update_task(task_id, status="running", progress="正在初始化...")
 
         fetcher = get_shared_fetcher()
         collector = ReviewCollector(fetcher)
@@ -40,34 +38,31 @@ async def _run_collect_and_tag(task_id: str, input_str: str, max_pages: int | No
 
         target = await collector.resolve_target(input_str)
         series_id = target["series_id"]
-        _task_store[task_id]["progress"] = f"开始采集车系 {series_id}..."
+        update_task(task_id, progress=f"开始采集车系 {series_id}...")
 
         saved = await collector.collect(series_id, max_pages)
-        _task_store[task_id]["progress"] = f"采集完成，共 {saved} 条口碑。开始 LLM 分析..."
+        update_task(task_id, progress=f"采集完成，共 {saved} 条口碑。开始 LLM 分析...")
 
-        with session_scope() as session:
-            tag_count = await tagger.tag_batch(session)
-        _task_store[task_id]["status"] = "completed"
-        _task_store[task_id]["progress"] = f"完成！采集 {saved} 条，提取 {tag_count} 个标签"
+        tag_count = await tagger.tag_batch()
+        update_task(task_id, status="completed", progress=f"完成！采集 {saved} 条，提取 {tag_count} 个标签")
     except Exception as e:
         logger.exception(f"Task {task_id} failed")
-        _task_store[task_id]["status"] = "failed"
-        _task_store[task_id]["error"] = str(e)
+        update_task(task_id, status="failed", error=str(e))
 
 
 @router.post("/reviews/fetch", response_model=FetchResponse)
 async def trigger_fetch(req: FetchRequest, background_tasks: BackgroundTasks):
     task_id = str(uuid.uuid4())[:8]
-    _task_store[task_id] = {"status": "pending", "progress": "", "error": None}
+    create_task(task_id)
     background_tasks.add_task(_run_collect_and_tag, task_id, req.input, req.max_pages)
     return FetchResponse(task_id=task_id, message=f"采集任务已启动，task_id: {task_id}")
 
 
 @router.get("/reviews/fetch/{task_id}/status", response_model=TaskStatus)
 async def fetch_status(task_id: str):
-    if task_id not in _task_store:
+    t = get_task(task_id)
+    if t is None:
         raise HTTPException(404, "任务不存在")
-    t = _task_store[task_id]
     return TaskStatus(task_id=task_id, status=t["status"], progress=t.get("progress", ""), error=t.get("error"))
 
 

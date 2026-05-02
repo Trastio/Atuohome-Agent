@@ -30,10 +30,12 @@ async def get_sales_data(model_id: str, months: int = 6) -> dict:
                 })
 
         return {"model_id": model_id, "sales": sales, "count": len(sales),
-                "source": "第三方销量数据，仅供参考"}
+                "source": "第三方销量数据，仅供参考",
+                "status": "partial" if sales else "unavailable"}
     except Exception as e:
         logger.error(f"get_sales_data error: {e}")
-        return {"error": str(e), "model_id": model_id, "sales": []}
+        return {"error": str(e), "model_id": model_id, "sales": [], "status": "unavailable",
+                "note": "销量数据源当前不可用，可能是第三方网站结构变更。此功能依赖外部数据，返回结果可能不完整。"}
 
 
 async def get_review_trends(model_id: str, period: str = "6m") -> dict:

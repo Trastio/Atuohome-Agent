@@ -1,8 +1,17 @@
 from src.agent.prompts import ALL_PROMPTS
 
-COMPARE_KEYWORDS = ["区别", "差别", "对比", "vs", "相比", "比", "哪个好", "选哪个", "哪个更"]
-DECISION_KEYWORDS = ["推荐", "买什么", "怎么选", "买哪个", "什么车好", "选车", "购车"]
-MARKET_KEYWORDS = ["分析市场", "市场分析", "市场", "竞品分析", "生成报告", "导出", "全量采集", "趋势", "研究报告", "销量数据", "采集", "行情"]
+# Ordered longest-first to minimize short-keyword false positives.
+# Note: classify_intent is a fallback; the LLM determines actual intent via req.mode.
+COMPARE_KEYWORDS = sorted(
+    ["区别", "差别", "对比", "相比", "哪个好", "选哪个", "哪个更",
+     "有什么不同", "哪个性价比高", "比较一下", "帮我对比"], key=len, reverse=True)
+DECISION_KEYWORDS = sorted(
+    ["推荐", "买什么", "怎么选", "买哪个", "什么车好", "选车",
+     "购车建议", "帮我选", "值得买吗", "购车", "帮我推荐"], key=len, reverse=True)
+MARKET_KEYWORDS = sorted(
+    ["分析市场", "市场分析", "竞品分析", "生成报告", "全量采集",
+     "研究报告", "销量数据", "趋势分析", "市场行情", "采集口碑",
+     "市场", "导出", "趋势", "行情", "采集"], key=len, reverse=True)
 
 
 def classify_intent(user_message: str) -> str:

@@ -7,6 +7,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from src.api.schemas import ChatRequest, ChatSessionCreate, ChatSessionOut, TaskSubmitRequest, TaskStatusOut
+from src.api.task_store import create_task, get_task
 from src.agent.types import AgentMessage
 from src.agent.router import classify_intent, get_prompt_and_strategy
 from src.agent.sse import sse_event
@@ -18,7 +19,6 @@ from src.models.orm import Conversation
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-_task_store: dict[str, dict] = {}
 _registry: ToolRegistry | None = None
 _registry_lock = asyncio.Lock()
 _session_mgr = SessionManager()
@@ -63,7 +63,8 @@ class _LLMAdapter:
         if not self.api_key:
             logger.warning("DASHSCOPE_API_KEY 未设置，LLM 调用将失败。请设置环境变量后重启。")
 
-    async def chat(self, messages: list, tools: list | None = None, stream: bool = True):
+    async def chat(self, messages: list, tools: list | None = None, stream: bool = True,
+                    max_retries: int = 3):
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -81,36 +82,50 @@ class _LLMAdapter:
 
         if stream:
             async def stream_gen():
-                async with httpx.AsyncClient(timeout=120.0) as client:
-                    async with client.stream("POST", f"{self.base_url}/chat/completions",
-                                              headers=headers, json=body) as resp:
-                        if resp.status_code == 429:
-                            retry_after = int(resp.headers.get("Retry-After", "5"))
-                            logger.warning(f"Rate limited, waiting {retry_after}s")
-                            await asyncio.sleep(retry_after)
-                        resp.raise_for_status()
-                        async for line in resp.aiter_lines():
-                            if line.startswith("data: "):
-                                data = line[6:]
-                                if data == "[DONE]":
-                                    break
-                                yield json.loads(data)
+                for attempt in range(max_retries):
+                    async with httpx.AsyncClient(timeout=120.0) as client:
+                        async with client.stream("POST", f"{self.base_url}/chat/completions",
+                                                  headers=headers, json=body) as resp:
+                            if resp.status_code == 429:
+                                retry_after = int(resp.headers.get("Retry-After", "5"))
+                                logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
+                                await asyncio.sleep(retry_after)
+                                if attempt < max_retries - 1:
+                                    continue
+                                raise RuntimeError("Rate limited after max retries")
+                            resp.raise_for_status()
+                            async for line in resp.aiter_lines():
+                                if line.startswith("data: "):
+                                    data = line[6:]
+                                    if data == "[DONE]":
+                                        break
+                                    yield json.loads(data)
+                            return
             return stream_gen()
         else:
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(f"{self.base_url}/chat/completions",
-                                          headers=headers, json=body)
-                if resp.status_code == 429:
-                    retry_after = int(resp.headers.get("Retry-After", "5"))
-                    await asyncio.sleep(retry_after)
+            for attempt in range(max_retries):
+                async with httpx.AsyncClient(timeout=60.0) as client:
                     resp = await client.post(f"{self.base_url}/chat/completions",
-                                               headers=headers, json=body)
-                resp.raise_for_status()
-                return resp.json()
+                                              headers=headers, json=body)
+                    if resp.status_code == 429:
+                        retry_after = int(resp.headers.get("Retry-After", "5"))
+                        logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
+                        await asyncio.sleep(retry_after)
+                        if attempt == max_retries - 1:
+                            raise RuntimeError("Rate limited after max retries")
+                        continue
+                    resp.raise_for_status()
+                    return resp.json()
+
+
+_llm_client: _LLMAdapter | None = None
 
 
 def _get_llm_client():
-    return _LLMAdapter()
+    global _llm_client
+    if _llm_client is None:
+        _llm_client = _LLMAdapter()
+    return _llm_client
 
 
 @router.post("/chat/send")
@@ -171,15 +186,15 @@ async def get_session_info(session_id: str):
 @router.post("/tasks/submit")
 async def submit_task(req: TaskSubmitRequest):
     task_id = str(uuid.uuid4())[:8]
-    _task_store[task_id] = {"status": "pending", "progress": "", "error": None}
+    create_task(task_id)
     return {"task_id": task_id, "status": "pending"}
 
 
 @router.get("/tasks/{task_id}")
 async def get_task_status(task_id: str):
-    if task_id not in _task_store:
+    t = get_task(task_id)
+    if t is None:
         raise HTTPException(404, "任务不存在")
-    t = _task_store[task_id]
     return TaskStatusOut(task_id=task_id, status=t["status"], progress=t.get("progress", ""), error=t.get("error"))
 
 
