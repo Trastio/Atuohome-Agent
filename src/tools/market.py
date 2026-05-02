@@ -1,0 +1,167 @@
+"""市场研究工具：销量、趋势、竞品矩阵、导出、周期调度"""
+import json
+import csv
+import logging
+import os
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+EXPORT_DIR = Path("data/exports")
+
+
+async def get_sales_data(model_id: str, months: int = 6) -> dict:
+    """获取车型月度销量数据和同级排名"""
+    try:
+        from src.scraper.fetcher import ReviewFetcher
+        fetcher = ReviewFetcher(headless=True)
+        url = f"https://xl.16888.com/{model_id}/"
+        html = await fetcher.fetch_page(url)
+        await fetcher.close()
+
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "html.parser")
+        sales = []
+        for row in soup.select("tr.sales-row, tr.data-row")[:months]:
+            cells = row.select("td")
+            if len(cells) >= 2:
+                sales.append({
+                    "month": cells[0].text.strip() if cells else "",
+                    "volume": cells[1].text.strip() if len(cells) > 1 else "",
+                })
+
+        return {"model_id": model_id, "sales": sales, "count": len(sales),
+                "source": "第三方销量数据，仅供参考"}
+    except Exception as e:
+        logger.error(f"get_sales_data error: {e}")
+        return {"error": str(e), "model_id": model_id, "sales": []}
+
+
+async def get_review_trends(model_id: str, period: str = "6m") -> dict:
+    """口碑数量/情感/标签的时间变化趋势（基于已有数据库）"""
+    try:
+        from src.storage.db import get_session
+        from src.models.orm import OwnerReview, ReviewTag
+        from sqlalchemy import func, extract
+
+        session = get_session()
+        reviews = (
+            session.query(
+                func.strftime("%Y-%m", OwnerReview.fetched_at).label("month"),
+                func.count().label("cnt")
+            )
+            .filter(OwnerReview.model_id == model_id)
+            .group_by("month").order_by("month").all()
+        )
+
+        pros_trend = (
+            session.query(
+                func.strftime("%Y-%m", ReviewTag.model_id).label("month"),
+                func.count().label("cnt")
+            )
+            .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "pro")
+            .group_by("month").order_by("month").all()
+        )
+        session.close()
+
+        return {
+            "model_id": model_id,
+            "review_volume_by_month": [{"month": r[0], "count": r[1]} for r in reviews],
+            "positive_tag_trend": [{"month": p[0], "count": p[1]} for p in pros_trend],
+            "note": "趋势数据基于已采集口碑的时间戳",
+        }
+    except Exception as e:
+        logger.error(f"get_review_trends error: {e}")
+        return {"error": str(e), "model_id": model_id}
+
+
+async def get_competitive_matrix(segment: str = "") -> dict:
+    """细分市场全车型对比矩阵"""
+    try:
+        from src.tools.search import search_cars
+        search_result = await search_cars(keyword=segment)
+        models = search_result.get("models", [])
+
+        matrix = []
+        for m in models:
+            mid = m.get("series_id", "")
+            if not mid:
+                continue
+            from src.tools.reviews import get_review_analysis
+            analysis = await get_review_analysis(mid)
+            pros = [p["tag"] for p in analysis.get("top_pros", [])[:3]]
+            cons = [c["tag"] for c in analysis.get("top_cons", [])[:3]]
+            matrix.append({
+                "model_name": m.get("name", mid),
+                "model_id": mid,
+                "review_count": analysis.get("review_count", 0),
+                "top_pros": pros,
+                "top_cons": cons,
+            })
+
+        return {"segment": segment, "models": matrix, "count": len(matrix)}
+    except Exception as e:
+        logger.error(f"get_competitive_matrix error: {e}")
+        return {"error": str(e), "segment": segment}
+
+
+async def export_data(data: dict, format: str = "json") -> dict:
+    """导出结构化数据为 JSON/CSV/Excel"""
+    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    import time
+    ts = int(time.time())
+
+    if format == "csv":
+        path = EXPORT_DIR / f"export_{ts}.csv"
+        rows = data.get("rows", [])
+        headers = data.get("headers", [])
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=headers)
+            writer.writeheader()
+            writer.writerows(rows)
+    elif format == "xlsx":
+        try:
+            import openpyxl
+            path = EXPORT_DIR / f"export_{ts}.xlsx"
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            rows = data.get("rows", [])
+            headers = data.get("headers", [])
+            if headers:
+                ws.append(headers)
+            for row in rows:
+                ws.append([row.get(h, "") for h in headers] if headers else list(row.values()))
+            wb.save(str(path))
+        except ImportError:
+            return {"error": "openpyxl 未安装，请安装后重试: pip install openpyxl"}
+    else:
+        path = EXPORT_DIR / f"export_{ts}.json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+
+    return {"format": format, "path": str(path), "download_url": f"/tasks/download/{path.name}"}
+
+
+_scheduled_tasks: dict[str, dict] = {}
+
+
+async def schedule_task(task_type: str, model_id: str, frequency: str = "weekly",
+                         action: str = "create") -> dict:
+    """创建/查询/暂停/删除周期性任务"""
+    if action == "create":
+        task_id = f"sched_{len(_scheduled_tasks):04d}"
+        _scheduled_tasks[task_id] = {
+            "task_id": task_id, "type": task_type, "model_id": model_id,
+            "frequency": frequency, "status": "active",
+        }
+        return {"task_id": task_id, "status": "active", "message": f"已创建{frequency}采集任务"}
+    elif action == "list":
+        return {"tasks": list(_scheduled_tasks.values())}
+    elif action == "pause":
+        if model_id in _scheduled_tasks:
+            _scheduled_tasks[model_id]["status"] = "paused"
+        return {"status": "paused"}
+    elif action == "delete":
+        _scheduled_tasks.pop(model_id, None)
+        return {"status": "deleted"}
+    return {"error": "未知操作，支持: create/list/pause/delete"}
