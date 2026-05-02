@@ -9,7 +9,7 @@ _SessionLocal = None
 def init_db(db_url: str = "sqlite:///data/autohome.db"):
     global _engine, _SessionLocal
     _engine = create_engine(db_url, echo=False)
-    _SessionLocal = sessionmaker(bind=_engine)
+    _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     Base.metadata.create_all(_engine)
 
 

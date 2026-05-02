@@ -1,0 +1,92 @@
+import json
+import uuid
+import logging
+from datetime import datetime, timezone
+from sqlalchemy.dialects.sqlite import insert
+from src.storage.db import get_session
+from src.models.orm import Conversation, UserPreference
+from src.agent.prompts import ALL_PROMPTS
+
+logger = logging.getLogger(__name__)
+
+MAX_MESSAGES = 20
+DEFAULT_USER = "default"
+
+
+class SessionManager:
+    def create_session(self, mode: str = "chat", user_id: str = DEFAULT_USER) -> tuple[str, list]:
+        session_id = str(uuid.uuid4())[:8]
+        system_prompt = ALL_PROMPTS.get(mode, ALL_PROMPTS["chat"])
+        pref = self.get_preference(user_id)
+        prompt_with_prefs = self._inject_preferences(system_prompt, pref)
+        initial_msgs = [{"role": "system", "content": prompt_with_prefs}]
+        session = get_session()
+        conv = Conversation(session_id=session_id, user_id=user_id)
+        conv.set_messages(initial_msgs)
+        session.add(conv)
+        session.commit()
+        session.close()
+        return session_id, initial_msgs
+
+    def resume_session(self, session_id: str) -> list | None:
+        session = get_session()
+        conv = session.query(Conversation).filter_by(session_id=session_id).first()
+        if conv is None or conv.is_expired:
+            session.close()
+            return None
+        conv.last_active_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        session.commit()
+        msgs = conv.messages_list
+        session.close()
+        return msgs
+
+    def save_messages(self, session_id: str, messages: list):
+        session = get_session()
+        conv = session.query(Conversation).filter_by(session_id=session_id).first()
+        if conv:
+            truncated = self._truncate_context(messages)
+            conv.set_messages(truncated)
+            session.commit()
+        session.close()
+
+    def get_preference(self, user_id: str) -> UserPreference:
+        session = get_session()
+        pref = session.query(UserPreference).filter_by(user_id=user_id).first()
+        if pref is None:
+            pref = UserPreference(user_id=user_id)
+            session.add(pref)
+            session.commit()
+        session.close()
+        return pref
+
+    def update_preference(self, user_id: str, **kwargs):
+        session = get_session()
+        stmt = insert(UserPreference).values(user_id=user_id, **kwargs)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["user_id"],
+            set_={k: v for k, v in kwargs.items() if v is not None},
+        )
+        session.execute(stmt)
+        session.commit()
+        session.close()
+
+    def _inject_preferences(self, prompt: str, pref: UserPreference) -> str:
+        parts = [prompt]
+        if pref.budget_max:
+            parts.append(f"\n用户偏好：预算 {pref.budget_min or 0}-{pref.budget_max} 元")
+        if pref.segments:
+            parts.append(f"车型偏好：{', '.join(pref.segments)}")
+        if pref.energy_types:
+            parts.append(f"能源偏好：{', '.join(pref.energy_types)}")
+        weights = pref.dimension_weights_dict
+        if weights:
+            sorted_weights = sorted(weights.items(), key=lambda x: x[1], reverse=True)
+            parts.append(f"评价权重：{' > '.join(f'{k}({v:.0%})' for k, v in sorted_weights)}")
+        return "\n".join(parts)
+
+    def _truncate_context(self, messages: list) -> list:
+        if len(messages) <= MAX_MESSAGES:
+            return messages
+        system_msgs = [m for m in messages if m["role"] == "system"]
+        recent = messages[-(MAX_MESSAGES - len(system_msgs)):]
+        return system_msgs + recent
