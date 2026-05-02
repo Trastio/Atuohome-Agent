@@ -7,9 +7,10 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from src.api.schemas import ChatRequest, ChatSessionCreate, ChatSessionOut, TaskSubmitRequest, TaskStatusOut
-from src.agent.types import ToolCall, ToolResult, AgentMessage
+from src.agent.types import AgentMessage
 from src.agent.router import classify_intent, get_prompt_and_strategy
 from src.agent.sse import sse_event
+from src.agent.loop import AgentLoop
 from src.conversation.manager import SessionManager
 from src.tools.registry import ToolRegistry
 from src.storage.db import get_session
@@ -118,81 +119,14 @@ async def chat_send(req: ChatRequest):
     tool_fns = {name: _registry.get_function(name) for name in
                 [td["function"]["name"] for td in tools]}
 
+    loop = AgentLoop(llm_client=llm, tools=tools, tool_functions=tool_fns,
+                     messages=messages)
+
     async def event_stream():
         yield sse_event("meta", {"session_id": session_id, "mode": mode})
-
-        loop_count = 0
-        while loop_count < 10:
-            loop_count += 1
-            response = await llm.chat(messages=messages, tools=tools, stream=True)
-
-            content_chunks = []
-            tool_calls: dict[int, dict] = {}
-
-            async for chunk in response:
-                delta = chunk["choices"][0].get("delta", {})
-                finish = chunk["choices"][0].get("finish_reason")
-
-                if delta.get("content"):
-                    content_chunks.append(delta["content"])
-                    yield sse_event("text", {"content": delta["content"]})
-
-                if delta.get("tool_calls"):
-                    for tc in delta["tool_calls"]:
-                        idx = tc.get("index", 0)
-                        if idx not in tool_calls:
-                            tool_calls[idx] = {"id": "", "name": "", "arguments": ""}
-                        if tc.get("id"):
-                            tool_calls[idx]["id"] += tc["id"]
-                        fn = tc.get("function", {})
-                        tool_calls[idx]["name"] += fn.get("name", "")
-                        tool_calls[idx]["arguments"] += fn.get("arguments", "")
-
-            if finish == "stop" and not tool_calls:
-                content = "".join(content_chunks)
-                messages.append(AgentMessage.make_assistant(content))
-                _session_mgr.save_messages(session_id, messages)
-                yield sse_event("done", {})
-                return
-
-            if tool_calls:
-                tcs = [ToolCall(id=t["id"], name=t["name"], arguments=t["arguments"])
-                       for t in tool_calls.values()]
-                messages.append(AgentMessage.make_assistant_with_tools(tcs))
-
-                for tc in tcs:
-                    yield sse_event("tool_call", {"name": tc.name, "args": tc.arguments})
-                    fn = tool_fns.get(tc.name)
-                    if fn:
-                        try:
-                            args = json.loads(tc.arguments)
-                            from src.tools.params import validate_params
-                            td = next((t for t in tools if t["function"]["name"] == tc.name), None)
-                            if td:
-                                valid, err_msg = validate_params(args, td["function"].get("parameters", {}))
-                                if not valid:
-                                    result = ToolResult(tool_call_id=tc.id, name=tc.name, error=err_msg)
-                                    messages.append(AgentMessage.make_tool_result(result))
-                                    yield sse_event("tool_result", {"name": tc.name, "error": result.error})
-                                    continue
-                            output = await asyncio.wait_for(fn(**args), timeout=60.0)
-                            content = json.dumps(output, ensure_ascii=False)
-                            result = ToolResult(tool_call_id=tc.id, name=tc.name, content=content)
-                        except asyncio.TimeoutError:
-                            result = ToolResult(tool_call_id=tc.id, name=tc.name,
-                                               error="工具执行超时（60秒）")
-                        except Exception as e:
-                            result = ToolResult(tool_call_id=tc.id, name=tc.name, error=str(e))
-                    else:
-                        result = ToolResult(tool_call_id=tc.id, name=tc.name,
-                                           error=f"工具 '{tc.name}' 不存在")
-                    messages.append(AgentMessage.make_tool_result(result))
-                    if result.is_error:
-                        yield sse_event("tool_result", {"name": tc.name, "error": result.error})
-                    else:
-                        yield sse_event("tool_result", {"name": tc.name, "ok": True})
-
-        yield sse_event("error", {"message": "达到最大循环次数"})
+        async for event_type, data in loop.run_streaming():
+            yield sse_event(event_type, data)
+        _session_mgr.save_messages(session_id, loop.messages)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
                               headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
