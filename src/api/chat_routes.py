@@ -20,6 +20,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 _task_store: dict[str, dict] = {}
 _registry: ToolRegistry | None = None
+_registry_lock = asyncio.Lock()
 _session_mgr = SessionManager()
 
 
@@ -40,6 +41,16 @@ def init_tools():
                score_models, explain_decision, get_sales_data, get_review_trends,
                get_competitive_matrix, export_data, schedule_task]:
         _registry.register(fn)
+
+
+async def _ensure_tools():
+    global _registry
+    if _registry is not None:
+        return
+    async with _registry_lock:
+        if _registry is not None:
+            return
+        init_tools()
 
 
 def _get_llm_client():
@@ -99,8 +110,7 @@ def _get_llm_client():
 
 @router.post("/chat/send")
 async def chat_send(req: ChatRequest):
-    if _registry is None:
-        init_tools()
+    await _ensure_tools()
 
     mode = req.mode or classify_intent(req.message)
     strategy = get_prompt_and_strategy(mode)
