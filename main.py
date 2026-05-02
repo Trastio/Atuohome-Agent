@@ -9,6 +9,16 @@ app = FastAPI(title="汽车之家口碑分析 Agent", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(api_router)
 
+from src.api.chat_routes import router as chat_router, init_tools
+app.include_router(chat_router)
+
+
+@app.on_event("startup")
+def startup():
+    from src.storage.db import init_db
+    init_db()
+    init_tools()
+
 templates = Jinja2Templates(directory="src/web/templates")
 
 

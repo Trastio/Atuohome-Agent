@@ -76,3 +76,32 @@ class VisualizationResponse(BaseModel):
     pro_wordcloud_b64: str
     con_wordcloud_b64: str
     generated_at: str
+
+
+class ChatRequest(BaseModel):
+    session_id: Optional[str] = None
+    message: str
+    mode: Optional[str] = None  # chat | compare | decision | market_analysis
+
+
+class ChatSessionCreate(BaseModel):
+    mode: Optional[str] = "chat"
+    user_id: Optional[str] = "default"
+
+
+class ChatSessionOut(BaseModel):
+    session_id: str
+    created_at: str
+    message_count: int
+
+
+class TaskSubmitRequest(BaseModel):
+    task_type: str
+    params: dict = {}
+
+
+class TaskStatusOut(BaseModel):
+    task_id: str
+    status: str
+    progress: str
+    error: Optional[str] = None
