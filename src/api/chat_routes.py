@@ -170,8 +170,14 @@ async def get_task_status(task_id: str):
 
 @router.get("/tasks/download/{filename}")
 async def download_task_file(filename: str):
+    from pathlib import Path
     from fastapi.responses import FileResponse
-    path = f"data/exports/{filename}"
-    if not os.path.exists(path):
+    # Sanitize: strip any directory traversal attempts
+    safe_name = Path(filename).name
+    export_dir = Path("data/exports").resolve()
+    file_path = (export_dir / safe_name).resolve()
+    if not str(file_path).startswith(str(export_dir)):
         raise HTTPException(404, "文件不存在")
-    return FileResponse(path, filename=filename)
+    if not file_path.exists():
+        raise HTTPException(404, "文件不存在")
+    return FileResponse(str(file_path), filename=safe_name)
