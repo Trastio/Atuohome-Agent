@@ -53,61 +53,64 @@ async def _ensure_tools():
         init_tools()
 
 
-def _get_llm_client():
-    class LLMAdapter:
-        def __init__(self):
-            self.base_url = os.environ.get("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-            self.api_key = os.environ.get("DASHSCOPE_API_KEY", "")
-            self.model = os.environ.get("LLM_MODEL", "qwen-max")
-            if not self.api_key:
-                logger.warning("DASHSCOPE_API_KEY 未设置，LLM 调用将失败。请设置环境变量后重启。")
+class _LLMAdapter:
+    """OpenAI-compatible streaming/non-streaming LLM client."""
 
-        async def chat(self, messages: list, tools: list | None = None, stream: bool = True):
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            }
-            body = {
-                "model": self.model,
-                "messages": messages,
-                "max_tokens": 2048,
-                "temperature": 0,
-                "stream": stream,
-            }
-            if tools:
-                body["tools"] = tools
-                body["tool_choice"] = "auto"
+    def __init__(self):
+        self.base_url = os.environ.get("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        self.api_key = os.environ.get("DASHSCOPE_API_KEY", "")
+        self.model = os.environ.get("LLM_MODEL", "qwen-max")
+        if not self.api_key:
+            logger.warning("DASHSCOPE_API_KEY 未设置，LLM 调用将失败。请设置环境变量后重启。")
 
-            if stream:
-                async def stream_gen():
-                    async with httpx.AsyncClient(timeout=120.0) as client:
-                        async with client.stream("POST", f"{self.base_url}/chat/completions",
-                                                  headers=headers, json=body) as resp:
-                            if resp.status_code == 429:
-                                retry_after = int(resp.headers.get("Retry-After", "5"))
-                                logger.warning(f"Rate limited, waiting {retry_after}s")
-                                await asyncio.sleep(retry_after)
-                            resp.raise_for_status()
-                            async for line in resp.aiter_lines():
-                                if line.startswith("data: "):
-                                    data = line[6:]
-                                    if data == "[DONE]":
-                                        break
-                                    yield json.loads(data)
-                return stream_gen()
-            else:
-                async with httpx.AsyncClient(timeout=60.0) as client:
+    async def chat(self, messages: list, tools: list | None = None, stream: bool = True):
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": 2048,
+            "temperature": 0,
+            "stream": stream,
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+
+        if stream:
+            async def stream_gen():
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    async with client.stream("POST", f"{self.base_url}/chat/completions",
+                                              headers=headers, json=body) as resp:
+                        if resp.status_code == 429:
+                            retry_after = int(resp.headers.get("Retry-After", "5"))
+                            logger.warning(f"Rate limited, waiting {retry_after}s")
+                            await asyncio.sleep(retry_after)
+                        resp.raise_for_status()
+                        async for line in resp.aiter_lines():
+                            if line.startswith("data: "):
+                                data = line[6:]
+                                if data == "[DONE]":
+                                    break
+                                yield json.loads(data)
+            return stream_gen()
+        else:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(f"{self.base_url}/chat/completions",
+                                          headers=headers, json=body)
+                if resp.status_code == 429:
+                    retry_after = int(resp.headers.get("Retry-After", "5"))
+                    await asyncio.sleep(retry_after)
                     resp = await client.post(f"{self.base_url}/chat/completions",
-                                              headers=headers, json=body)
-                    if resp.status_code == 429:
-                        retry_after = int(resp.headers.get("Retry-After", "5"))
-                        await asyncio.sleep(retry_after)
-                        resp = await client.post(f"{self.base_url}/chat/completions",
-                                                   headers=headers, json=body)
-                    resp.raise_for_status()
-                    return resp.json()
+                                               headers=headers, json=body)
+                resp.raise_for_status()
+                return resp.json()
 
-    return LLMAdapter()
+
+def _get_llm_client():
+    return _LLMAdapter()
 
 
 @router.post("/chat/send")
