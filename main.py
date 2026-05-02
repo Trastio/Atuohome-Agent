@@ -6,6 +6,7 @@ from src.api.routes import router as api_router
 from src.visualization.dashboard import build_dashboard_data
 
 app = FastAPI(title="汽车之家口碑分析 Agent", version="0.1.0")
+# 开发/演示阶段允许所有来源，正式部署时请替换为实际域名列表
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(api_router)
 

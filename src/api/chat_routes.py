@@ -59,6 +59,8 @@ def _get_llm_client():
             self.base_url = os.environ.get("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
             self.api_key = os.environ.get("DASHSCOPE_API_KEY", "")
             self.model = os.environ.get("LLM_MODEL", "qwen-max")
+            if not self.api_key:
+                logger.warning("DASHSCOPE_API_KEY 未设置，LLM 调用将失败。请设置环境变量后重启。")
 
         async def chat(self, messages: list, tools: list | None = None, stream: bool = True):
             headers = {

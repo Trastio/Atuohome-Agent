@@ -87,5 +87,20 @@ class SessionManager:
         if len(messages) <= MAX_MESSAGES:
             return messages
         system_msgs = [m for m in messages if m["role"] == "system"]
-        recent = messages[-(MAX_MESSAGES - len(system_msgs)):]
+        non_system = messages[len(system_msgs):]
+        keep_count = MAX_MESSAGES - len(system_msgs)
+        # Take the last keep_count messages, then walk forward to ensure
+        # we don't start mid-tool-chain (tool result without its call).
+        idx = max(0, len(non_system) - keep_count)
+        while idx < len(non_system) and non_system[idx]["role"] == "tool":
+            idx -= 1
+        idx = max(0, idx)
+        recent = non_system[idx:]
+        # If still too many, trim from the front but never split a pair
+        if len(recent) > keep_count:
+            cut = len(recent) - keep_count
+            while cut < len(recent) and recent[cut]["role"] == "tool":
+                cut -= 1
+            cut = max(0, cut)
+            recent = recent[cut:]
         return system_msgs + recent

@@ -23,6 +23,8 @@ class LLMClient:
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
+        if not self.api_key:
+            logger.warning("LLMClient: DASHSCOPE_API_KEY 未设置，分析功能将失败")
 
     def build_prompt(self, best_review: str, worst_review: str) -> str:
         return f"""最满意：
