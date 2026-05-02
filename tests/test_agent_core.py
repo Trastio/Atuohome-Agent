@@ -146,3 +146,29 @@ class TestAgentLoop:
 
         assert final_msg["role"] == "assistant"
         assert call_count[0] == 2  # tool returned error → LLM retried
+
+
+from src.agent.sse import sse_event
+
+
+class TestSSE:
+    def test_text_event(self):
+        event = sse_event("text", {"content": "你好"})
+        assert event.startswith("event: text\n")
+        assert "你好" in event
+
+    def test_tool_call_event(self):
+        event = sse_event("tool_call", {"name": "search_cars", "args": {"keyword": "元UP"}})
+        assert "event: tool_call" in event
+        assert "search_cars" in event
+        assert "元UP" in event
+
+    def test_error_event(self):
+        event = sse_event("error", {"message": "请求超时"})
+        assert "event: error" in event
+        assert "请求超时" in event
+
+    def test_done_event(self):
+        event = sse_event("done", {})
+        assert "event: done" in event
+        assert "[DONE]" in event
