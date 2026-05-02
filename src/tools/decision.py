@@ -134,13 +134,13 @@ def _score_dimension_weighted(dimension: str, analysis: dict) -> float:
     pros_weighted = 0.0
     for tag in analysis.get("top_pros", []):
         if any(kw in tag["tag"] for kw in keywords):
-            confidence = tag.get("confidence", 0.5)
+            confidence = tag.get("avg_confidence", 0.5)
             pros_weighted += tag["count"] * max(0.1, confidence)
 
     cons_weighted = 0.0
     for tag in analysis.get("top_cons", []):
         if any(kw in tag["tag"] for kw in keywords):
-            confidence = tag.get("confidence", 0.5)
+            confidence = tag.get("avg_confidence", 0.5)
             cons_weighted += tag["count"] * max(0.1, confidence)
 
     total = pros_weighted + cons_weighted

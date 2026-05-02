@@ -65,6 +65,17 @@ class Conversation(Base):
         self.last_active_at = datetime.now(timezone.utc)
 
 
+class TaskRecord(Base):
+    __tablename__ = "task_records"
+
+    task_id = Column(String, primary_key=True)
+    status = Column(String, nullable=False, default="pending")
+    progress = Column(String, nullable=True)
+    error = Column(String, nullable=True)
+    created_at = Column(DateTime, default=func.now())
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+
 class UserPreference(Base):
     __tablename__ = "user_preferences"
 

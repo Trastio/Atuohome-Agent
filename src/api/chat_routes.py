@@ -30,13 +30,13 @@ def init_tools():
     _registry = ToolRegistry()
 
     from src.tools.search import search_cars, get_model_detail
-    from src.tools.config import get_trims, find_trim, get_segment, get_config, compare_configs
+    from src.tools.config import get_trims, find_trim, get_config, compare_configs
     from src.tools.reviews import fetch_reviews, get_review_analysis, search_reviews
     from src.tools.news_price import search_news, get_dealer_price
     from src.tools.decision import elicit_preferences, score_models, explain_decision
     from src.tools.market import get_sales_data, get_review_trends, get_competitive_matrix, export_data, schedule_task
 
-    for fn in [search_cars, get_model_detail, get_trims, find_trim, get_segment,
+    for fn in [search_cars, get_model_detail, get_trims, find_trim,
                get_config, compare_configs, fetch_reviews, get_review_analysis,
                search_reviews, search_news, get_dealer_price, elicit_preferences,
                score_models, explain_decision, get_sales_data, get_review_trends,
@@ -86,7 +86,7 @@ async def chat_send(req: ChatRequest):
                 [td["function"]["name"] for td in tools]}
 
     loop = AgentLoop(llm_client=llm, tools=tools, tool_functions=tool_fns,
-                     messages=messages, stream=True)
+                     messages=messages)
 
     async def event_stream():
         yield sse_event("meta", {"session_id": session_id, "mode": mode})
