@@ -14,6 +14,7 @@ from src.agent.sse import sse_event
 from src.agent.loop import AgentLoop
 from src.conversation.manager import SessionManager
 from src.tools.registry import ToolRegistry
+from src.nlp.llm_client import BaseLLMClient
 from src.storage.db import session_scope
 from src.models.orm import Conversation
 
@@ -53,78 +54,13 @@ async def _ensure_tools():
         init_tools()
 
 
-class _LLMAdapter:
-    """OpenAI-compatible streaming/non-streaming LLM client."""
-
-    def __init__(self):
-        self.base_url = os.environ.get("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-        self.api_key = os.environ.get("DASHSCOPE_API_KEY", "")
-        self.model = os.environ.get("LLM_MODEL", "qwen-max")
-        if not self.api_key:
-            logger.warning("DASHSCOPE_API_KEY 未设置，LLM 调用将失败。请设置环境变量后重启。")
-
-    async def chat(self, messages: list, tools: list | None = None, stream: bool = True,
-                    max_retries: int = 3):
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        body = {
-            "model": self.model,
-            "messages": messages,
-            "max_tokens": 2048,
-            "temperature": 0,
-            "stream": stream,
-        }
-        if tools:
-            body["tools"] = tools
-            body["tool_choice"] = "auto"
-
-        if stream:
-            async def stream_gen():
-                for attempt in range(max_retries):
-                    async with httpx.AsyncClient(timeout=120.0) as client:
-                        async with client.stream("POST", f"{self.base_url}/chat/completions",
-                                                  headers=headers, json=body) as resp:
-                            if resp.status_code == 429:
-                                retry_after = int(resp.headers.get("Retry-After", "5"))
-                                logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
-                                await asyncio.sleep(retry_after)
-                                if attempt < max_retries - 1:
-                                    continue
-                                raise RuntimeError("Rate limited after max retries")
-                            resp.raise_for_status()
-                            async for line in resp.aiter_lines():
-                                if line.startswith("data: "):
-                                    data = line[6:]
-                                    if data == "[DONE]":
-                                        break
-                                    yield json.loads(data)
-                            return
-            return stream_gen()
-        else:
-            for attempt in range(max_retries):
-                async with httpx.AsyncClient(timeout=60.0) as client:
-                    resp = await client.post(f"{self.base_url}/chat/completions",
-                                              headers=headers, json=body)
-                    if resp.status_code == 429:
-                        retry_after = int(resp.headers.get("Retry-After", "5"))
-                        logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
-                        await asyncio.sleep(retry_after)
-                        if attempt == max_retries - 1:
-                            raise RuntimeError("Rate limited after max retries")
-                        continue
-                    resp.raise_for_status()
-                    return resp.json()
-
-
-_llm_client: _LLMAdapter | None = None
+_llm_client: BaseLLMClient | None = None
 
 
 def _get_llm_client():
     global _llm_client
     if _llm_client is None:
-        _llm_client = _LLMAdapter()
+        _llm_client = BaseLLMClient()
     return _llm_client
 
 
@@ -150,7 +86,7 @@ async def chat_send(req: ChatRequest):
                 [td["function"]["name"] for td in tools]}
 
     loop = AgentLoop(llm_client=llm, tools=tools, tool_functions=tool_fns,
-                     messages=messages)
+                     messages=messages, stream=True)
 
     async def event_stream():
         yield sse_event("meta", {"session_id": session_id, "mode": mode})

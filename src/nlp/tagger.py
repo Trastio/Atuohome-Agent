@@ -65,22 +65,32 @@ class ReviewTagger:
             with session_scope() as session:
                 for t in tags:
                     session.add(ReviewTag(**t))
-                session.commit()
             logger.info(f"Tagged {review.review_id}: {len(tags)} tags")
             return len(tags)
 
     async def tag_batch(self) -> int:
-        """批量标注所有待处理口碑。使用并发控制（默认 {concurrency} 并发），每 review 独立 commit。"""
+        """批量标注所有待处理口碑。分页加载+并发控制，每 review 独立 commit。"""
         from src.storage.db import session_scope
-        with session_scope() as session:
-            pending = self.get_pending_reviews(session)
+        PAGE_SIZE = 100
 
-        tasks = [self._tag_one_and_save(review) for review in pending]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
         total = 0
-        for r in results:
-            if isinstance(r, int):
-                total += r
-            elif isinstance(r, Exception):
-                logger.error(f"Tag batch error: {r}")
+        offset = 0
+        while True:
+            with session_scope() as session:
+                tagged_ids = session.query(ReviewTag.review_id).distinct().subquery()
+                page = session.query(OwnerReview).filter(
+                    ~OwnerReview.review_id.in_(session.query(tagged_ids.c.review_id))
+                ).offset(offset).limit(PAGE_SIZE).all()
+            if not page:
+                break
+
+            tasks = [self._tag_one_and_save(review) for review in page]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for r in results:
+                if isinstance(r, int):
+                    total += r
+                elif isinstance(r, Exception):
+                    logger.error(f"Tag batch error: {r}")
+            offset += PAGE_SIZE
+
         return total

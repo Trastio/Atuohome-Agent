@@ -130,7 +130,13 @@ async def compare_configs(model_ids: list[str]) -> dict:
         return {"error": "请提供 2-4 个车型 ID", "model_ids": model_ids}
 
     results = await asyncio.gather(*[get_config(mid) for mid in model_ids])
-    configs = dict(zip(model_ids, results))
+    configs = {}
+    errors = []
+    for mid, cfg in zip(model_ids, results):
+        if "error" in cfg:
+            errors.append(mid)
+        else:
+            configs[mid] = cfg
 
     diff = {}
     for cfg in configs.values():
@@ -153,8 +159,11 @@ async def compare_configs(model_ids: list[str]) -> dict:
                     filtered_diff[cat] = {}
                 filtered_diff[cat][k] = vals
 
-    return {
+    result = {
         "model_ids": model_ids,
         "differences": filtered_diff,
         "note": "仅展示存在差异的参数行",
     }
+    if errors:
+        result["errors"] = {mid: "获取配置失败" for mid in errors}
+    return result

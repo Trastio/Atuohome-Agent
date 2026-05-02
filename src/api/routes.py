@@ -13,7 +13,7 @@ from src.scraper.fetcher import get_shared_fetcher
 from src.scraper.collector import ReviewCollector
 from src.nlp.llm_client import LLMClient
 from src.nlp.tagger import ReviewTagger
-from src.visualization.dashboard import build_dashboard_data
+from src.visualization.dashboard import build_dashboard_data_async
 
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)
@@ -117,5 +117,5 @@ async def get_analysis(model_id: str, top_n: int = 10):
 
 @router.get("/models/{model_id}/reviews/visualization", response_model=VisualizationResponse)
 async def get_visualization(model_id: str):
-    data = build_dashboard_data(model_id)
+    data = await build_dashboard_data_async(model_id)
     return VisualizationResponse(**data)

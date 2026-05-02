@@ -18,7 +18,8 @@ async def search_cars(keyword: str = "", price_min: int = 0, price_max: int = 10
 
         filtered = [
             r for r in results
-            if (not segment or segment in r.get("name", ""))
+            if (not segment or segment.lower() in r.get("name", "").lower()
+                or r.get("segment", "") == segment)
         ]
         return {"models": filtered, "count": len(filtered)}
     except Exception as e:

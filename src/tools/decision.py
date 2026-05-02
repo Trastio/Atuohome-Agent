@@ -4,6 +4,15 @@ import logging
 logger = logging.getLogger(__name__)
 
 DEFAULT_DIMENSIONS = ["续航", "安全", "舒适", "颜值", "性价比"]
+_session_mgr = None
+
+
+def _get_session_mgr():
+    global _session_mgr
+    if _session_mgr is None:
+        from src.conversation.manager import SessionManager
+        _session_mgr = SessionManager()
+    return _session_mgr
 
 
 async def elicit_preferences(user_id: str = "default", step: int = 0, choice: str = "") -> dict:
@@ -21,9 +30,7 @@ async def elicit_preferences(user_id: str = "default", step: int = 0, choice: st
     # Record the choice and update weights
     if choice and choice in dims:
         try:
-            from src.conversation.manager import SessionManager
-            mgr = SessionManager()
-            # Calculate simple weights: first choice gets highest weight, decreasing linearly
+            mgr = _get_session_mgr()
             rank = min(step, 5)
             weight_value = max(0.05, 0.4 - (rank - 1) * 0.08)
             current = mgr.get_preference(user_id).dimension_weights

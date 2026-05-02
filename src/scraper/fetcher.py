@@ -40,7 +40,15 @@ class ReviewFetcher:
         return {"width": w, "height": h}
 
     async def _ensure_browser(self) -> Browser:
+        if self._browser and not self._browser.is_connected():
+            logger.warning("Browser disconnected, recreating...")
+            self._browser = None
         if not self._browser:
+            if self._playwright:
+                try:
+                    await self._playwright.stop()
+                except Exception:
+                    pass
             self._playwright = await async_playwright().start()
             self._browser = await self._playwright.chromium.launch(headless=self.headless)
         return self._browser
@@ -77,6 +85,7 @@ class ReviewFetcher:
 
 
 _shared_fetcher: ReviewFetcher | None = None
+_fetcher_lock = asyncio.Lock()
 
 
 def get_shared_fetcher() -> ReviewFetcher:
@@ -84,6 +93,14 @@ def get_shared_fetcher() -> ReviewFetcher:
     if _shared_fetcher is None:
         _shared_fetcher = ReviewFetcher(headless=True)
     return _shared_fetcher
+
+
+async def get_shared_fetcher_async() -> ReviewFetcher:
+    global _shared_fetcher
+    async with _fetcher_lock:
+        if _shared_fetcher is None:
+            _shared_fetcher = ReviewFetcher(headless=True)
+        return _shared_fetcher
 
 
 async def close_shared_fetcher():

@@ -22,9 +22,13 @@ def get_session() -> Session:
 
 @contextmanager
 def session_scope():
-    """Context manager that guarantees session.close() on exit."""
+    """Context manager that commits on success, rolls back on exception, always closes."""
     session = get_session()
     try:
         yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()

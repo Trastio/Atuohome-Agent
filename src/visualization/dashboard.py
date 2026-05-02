@@ -23,3 +23,8 @@ def build_dashboard_data(model_id: str) -> dict:
         "con_wordcloud_b64": generate_wordcloud_image(model_id, "con"),
         "generated_at": datetime.now().isoformat(),
     }
+
+
+async def build_dashboard_data_async(model_id: str) -> dict:
+    import asyncio
+    return await asyncio.to_thread(build_dashboard_data, model_id)

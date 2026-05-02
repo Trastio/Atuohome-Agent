@@ -1,4 +1,5 @@
 """市场研究工具：销量、趋势、竞品矩阵、导出、周期调度"""
+import asyncio
 import json
 import csv
 import logging
@@ -80,25 +81,27 @@ async def get_competitive_matrix(segment: str = "") -> dict:
     """细分市场全车型对比矩阵"""
     try:
         from src.tools.search import search_cars
+        from src.tools.reviews import get_review_analysis
         search_result = await search_cars(keyword=segment)
         models = search_result.get("models", [])
 
-        matrix = []
-        for m in models:
+        async def _analyze_one(m):
             mid = m.get("series_id", "")
             if not mid:
-                continue
-            from src.tools.reviews import get_review_analysis
+                return None
             analysis = await get_review_analysis(mid)
             pros = [p["tag"] for p in analysis.get("top_pros", [])[:3]]
             cons = [c["tag"] for c in analysis.get("top_cons", [])[:3]]
-            matrix.append({
+            return {
                 "model_name": m.get("name", mid),
                 "model_id": mid,
                 "review_count": analysis.get("review_count", 0),
                 "top_pros": pros,
                 "top_cons": cons,
-            })
+            }
+
+        results = await asyncio.gather(*[_analyze_one(m) for m in models])
+        matrix = [r for r in results if r is not None]
 
         return {"segment": segment, "models": matrix, "count": len(matrix)}
     except Exception as e:

@@ -65,5 +65,4 @@ class ReviewCollector:
                 )
                 session.execute(stmt)
                 count += 1
-            session.commit()
         return count

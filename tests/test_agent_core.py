@@ -39,7 +39,7 @@ class TestToolTypes:
         assert AgentMessage.make_tool_result(result)["role"] == "tool"
 
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from src.agent.loop import AgentLoop
 
 
@@ -48,7 +48,7 @@ class TestAgentLoop:
     async def test_text_response_returns_directly(self):
         """When LLM returns text without tool calls, loop ends immediately."""
         mock_llm = AsyncMock()
-        mock_llm.chat = AsyncMock(return_value={
+        mock_llm.chat_nonstream = AsyncMock(return_value={
             "choices": [{"message": {"role": "assistant", "content": "您好，有什么可以帮您？"}}]
         })
 
@@ -58,7 +58,7 @@ class TestAgentLoop:
 
         assert final_msg["role"] == "assistant"
         assert "帮您" in final_msg["content"]
-        assert mock_llm.chat.call_count == 1
+        assert mock_llm.chat_nonstream.call_count == 1
 
     @pytest.mark.asyncio
     async def test_tool_call_loop_executes_and_continues(self):
@@ -85,7 +85,7 @@ class TestAgentLoop:
                 }
 
         mock_llm = AsyncMock()
-        mock_llm.chat = mock_chat
+        mock_llm.chat_nonstream = mock_chat
 
         async def search_cars_impl(keyword: str) -> dict:
             return {"models": [{"name": "元UP", "price": 79800}]}
@@ -130,7 +130,7 @@ class TestAgentLoop:
                 return {"choices": [{"message": {"role": "assistant", "content": "抱歉，无法找到该车型"}}]}
 
         mock_llm = AsyncMock()
-        mock_llm.chat = mock_chat
+        mock_llm.chat_nonstream = mock_chat
 
         async def get_config_impl(model_id: str) -> dict:
             return {"error": "车型不存在"}
@@ -167,7 +167,7 @@ class TestAgentLoopStreaming:
             ]:
                 yield chunk
 
-        mock_llm.chat = AsyncMock(return_value=stream_gen())
+        mock_llm.chat_stream = MagicMock(return_value=stream_gen())
 
         loop = AgentLoop(llm_client=mock_llm, tools=[])
         loop.add_user_message("你好")
@@ -179,7 +179,7 @@ class TestAgentLoopStreaming:
         texts = [d["content"] for t, d in events if t == "text"]
         assert "".join(texts) == "您好，有什么可以帮您？"
         assert events[-1] == ("done", {})
-        assert mock_llm.chat.call_count == 1
+        assert mock_llm.chat_stream.call_count == 1
 
     @pytest.mark.asyncio
     async def test_tool_call_streaming(self):
@@ -202,7 +202,7 @@ class TestAgentLoopStreaming:
                 yield {"choices": [{"delta": {"content": "找到元UP，续航401km"}, "finish_reason": "stop"}]}
 
         mock_llm = AsyncMock()
-        mock_llm.chat = AsyncMock(side_effect=lambda **kwargs: stream_gen())
+        mock_llm.chat_stream = MagicMock(side_effect=lambda **kwargs: stream_gen())
 
         async def search_cars_impl(keyword: str) -> dict:
             return {"models": [{"name": "元UP", "price": 79800}]}
@@ -242,7 +242,7 @@ class TestAgentLoopStreaming:
                 yield {"choices": [{"delta": {"content": "抱歉，无法找到该车型"}, "finish_reason": "stop"}]}
 
         mock_llm = AsyncMock()
-        mock_llm.chat = AsyncMock(side_effect=lambda **kwargs: stream_gen())
+        mock_llm.chat_stream = MagicMock(side_effect=lambda **kwargs: stream_gen())
 
         async def get_config_impl(model_id: str) -> dict:
             raise ValueError("车型不存在")
@@ -272,7 +272,7 @@ class TestAgentLoopStreaming:
         async def stream_gen():
             yield {"choices": [{"delta": {"content": "好的"}, "finish_reason": "stop"}]}
 
-        mock_llm.chat = AsyncMock(return_value=stream_gen())
+        mock_llm.chat_stream = MagicMock(return_value=stream_gen())
 
         preloaded = [
             {"role": "system", "content": "你是汽车顾问"},

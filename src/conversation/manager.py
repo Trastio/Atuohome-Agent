@@ -35,7 +35,6 @@ class SessionManager:
             conv = Conversation(session_id=session_id, user_id=user_id)
             conv.set_messages(initial_msgs)
             session.add(conv)
-            session.commit()
         return session_id, initial_msgs
 
     def resume_session(self, session_id: str) -> list | None:
@@ -44,7 +43,6 @@ class SessionManager:
             if conv is None or conv.is_expired:
                 return None
             conv.last_active_at = datetime.now(timezone.utc)
-            session.commit()
             msgs = conv.messages_list
         return msgs
 
@@ -54,7 +52,6 @@ class SessionManager:
             if conv:
                 truncated = self._truncate_context(messages)
                 conv.set_messages(truncated)
-                session.commit()
 
     def get_preference(self, user_id: str) -> PreferenceDTO:
         with session_scope() as session:
@@ -62,7 +59,7 @@ class SessionManager:
             if pref is None:
                 pref = UserPreference(user_id=user_id)
                 session.add(pref)
-                session.commit()
+                session.flush()
             return PreferenceDTO(
                 user_id=pref.user_id,
                 budget_max=pref.budget_max,
@@ -85,7 +82,6 @@ class SessionManager:
                 set_={k: v for k, v in kwargs.items() if v is not None},
             )
             session.execute(stmt)
-            session.commit()
 
     def _inject_preferences(self, prompt: str, pref: PreferenceDTO) -> str:
         parts = [prompt]
@@ -100,6 +96,17 @@ class SessionManager:
             sorted_weights = sorted(weights.items(), key=lambda x: x[1], reverse=True)
             parts.append(f"评价权重：{' > '.join(f'{k}({v:.0%})' for k, v in sorted_weights)}")
         return "\n".join(parts)
+
+    def cleanup_expired_sessions(self) -> int:
+        """Delete expired conversations. Returns count of deleted records."""
+        from datetime import datetime, timedelta, timezone
+        with session_scope() as session:
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+            from src.models.orm import Conversation
+            count = session.query(Conversation).filter(
+                Conversation.last_active_at < cutoff
+            ).delete()
+        return count
 
     def _truncate_context(self, messages: list) -> list:
         if len(messages) <= MAX_MESSAGES:

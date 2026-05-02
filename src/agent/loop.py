@@ -31,7 +31,7 @@ class AgentLoop:
         loop_count = 0
         while loop_count < MAX_LOOP:
             loop_count += 1
-            response = await self.llm.chat(
+            response = await self.llm.chat_nonstream(
                 messages=self.messages,
                 tools=self.tools if self.tools else None,
             )
@@ -62,17 +62,16 @@ class AgentLoop:
         loop_count = 0
         while loop_count < MAX_LOOP:
             loop_count += 1
-            response = await self.llm.chat(
+            response_stream = self.llm.chat_stream(
                 messages=self.messages,
                 tools=self.tools if self.tools else None,
-                stream=True,
             )
 
             content_chunks = []
             tool_calls: dict[int, dict] = {}
             finish = None
 
-            async for chunk in response:
+            async for chunk in response_stream:
                 delta = chunk["choices"][0].get("delta", {})
                 finish = chunk["choices"][0].get("finish_reason")
 
