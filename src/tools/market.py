@@ -146,14 +146,21 @@ _scheduled_tasks: dict[str, dict] = {}
 
 async def schedule_task(task_type: str = "", model_id: str = "", frequency: str = "weekly",
                          action: str = "create", task_id: str = "") -> dict:
-    """创建/查询/暂停/删除周期性任务"""
+    """创建/查询/暂停/删除周期性任务
+
+    注意：当前为存根实现，任务仅记录在内存中，服务器重启后丢失，暂未实现真正的后台定时执行。
+    """
     if action == "create":
         tid = f"sched_{len(_scheduled_tasks):04d}"
         _scheduled_tasks[tid] = {
             "task_id": tid, "type": task_type, "model_id": model_id,
             "frequency": frequency, "status": "active",
         }
-        return {"task_id": tid, "status": "active", "message": f"已创建{frequency}采集任务"}
+        return {
+            "task_id": tid, "status": "active",
+            "message": f"已创建{frequency}采集任务（注意：后台调度暂未实现，任务仅记录在内存中）",
+            "note": "周期性任务功能开发中，当前仅记录任务配置，重启后丢失。",
+        }
     elif action == "list":
         return {"tasks": list(_scheduled_tasks.values())}
     elif action == "pause":
