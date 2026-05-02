@@ -13,11 +13,10 @@ EXPORT_DIR = Path("data/exports")
 async def get_sales_data(model_id: str, months: int = 6) -> dict:
     """获取车型月度销量数据和同级排名"""
     try:
-        from src.scraper.fetcher import ReviewFetcher
-        fetcher = ReviewFetcher(headless=True)
+        from src.scraper.fetcher import get_shared_fetcher
+        fetcher = get_shared_fetcher()
         url = f"https://xl.16888.com/{model_id}/"
         html = await fetcher.fetch_page(url)
-        await fetcher.close()
 
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")

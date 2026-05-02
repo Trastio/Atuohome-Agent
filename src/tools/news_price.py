@@ -7,11 +7,10 @@ logger = logging.getLogger(__name__)
 async def search_news(keyword: str, model_id: str | None = None) -> dict:
     """搜索汽车之家资讯/评测文章"""
     try:
-        from src.scraper.fetcher import ReviewFetcher
-        fetcher = ReviewFetcher(headless=True)
+        from src.scraper.fetcher import get_shared_fetcher
+        fetcher = get_shared_fetcher()
         url = f"https://www.autohome.com.cn/search?q={keyword}&t=news"
         html = await fetcher.fetch_page(url)
-        await fetcher.close()
 
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")
@@ -35,11 +34,10 @@ async def search_news(keyword: str, model_id: str | None = None) -> dict:
 async def get_dealer_price(model_id: str, city: str = "") -> dict:
     """查询经销商报价（指导价 vs 经销商参考价）"""
     try:
-        from src.scraper.fetcher import ReviewFetcher
-        fetcher = ReviewFetcher(headless=True)
+        from src.scraper.fetcher import get_shared_fetcher
+        fetcher = get_shared_fetcher()
         url = f"https://www.autohome.com.cn/{model_id}/price.html"
         html = await fetcher.fetch_page(url)
-        await fetcher.close()
 
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")

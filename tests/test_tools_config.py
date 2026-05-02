@@ -6,19 +6,19 @@ from src.tools.config import find_trim, _parse_price, compare_configs
 class TestFindTrim:
     @pytest.mark.asyncio
     async def test_find_base_trim(self):
-        with patch("src.tools.config.ReviewFetcher") as mock_fetcher_cls:
+        with patch("src.tools.config.get_shared_fetcher") as mock_get_fetcher:
             mock_fetcher = AsyncMock()
             mock_fetcher.fetch_page.return_value = "<html></html>"
-            mock_fetcher_cls.return_value = mock_fetcher
+            mock_get_fetcher.return_value = mock_fetcher
             result = await find_trim("56321", "入门款")
             assert result["series_id"] == "56321"
 
     @pytest.mark.asyncio
     async def test_find_top_trim(self):
-        with patch("src.tools.config.ReviewFetcher") as mock_fetcher_cls:
+        with patch("src.tools.config.get_shared_fetcher") as mock_get_fetcher:
             mock_fetcher = AsyncMock()
             mock_fetcher.fetch_page.return_value = "<html></html>"
-            mock_fetcher_cls.return_value = mock_fetcher
+            mock_get_fetcher.return_value = mock_fetcher
             result = await find_trim("56321", "顶配")
             assert result["match_type"] in ("highest", "fallback")
 

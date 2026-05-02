@@ -30,12 +30,12 @@ class TestSearchCars:
 class TestGetModelDetail:
     @pytest.mark.asyncio
     async def test_get_detail_structure(self):
-        with patch("src.tools.search.ReviewFetcher") as mock_fetcher_cls:
+        with patch("src.tools.search.get_shared_fetcher") as mock_get_fetcher:
             mock_fetcher = AsyncMock()
             mock_fetcher.fetch_page.return_value = (
                 "<html><head><title>元UP 2025款</title></head><body></body></html>"
             )
-            mock_fetcher_cls.return_value = mock_fetcher
+            mock_get_fetcher.return_value = mock_fetcher
             result = await get_model_detail("56321")
             assert result["model_id"] == "56321"
             assert "name" in result

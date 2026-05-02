@@ -1,5 +1,5 @@
 import logging
-from src.scraper.fetcher import ReviewFetcher
+from src.scraper.fetcher import get_shared_fetcher
 from src.scraper.searcher import ModelSearcher
 
 logger = logging.getLogger(__name__)
@@ -9,13 +9,12 @@ async def search_cars(keyword: str = "", price_min: int = 0, price_max: int = 10
                        segment: str = "", energy: str = "", brand: str = "") -> dict:
     """搜索车型：按关键词、价格区间、级别、能源类型、品牌筛选在售车型"""
     try:
-        fetcher = ReviewFetcher(headless=True)
+        fetcher = get_shared_fetcher()
         searcher = ModelSearcher(fetcher)
         if keyword:
             results = await searcher.search(keyword)
         else:
             results = await searcher.search(brand or segment or energy)
-        await fetcher.close()
 
         filtered = [
             r for r in results
@@ -30,10 +29,9 @@ async def search_cars(keyword: str = "", price_min: int = 0, price_max: int = 10
 async def get_model_detail(model_id: str) -> dict:
     """获取车型核心信息：名称、指导价、级别、能源类型、在售版本数"""
     try:
-        fetcher = ReviewFetcher(headless=True)
+        fetcher = get_shared_fetcher()
         url = f"https://www.autohome.com.cn/{model_id}/"
         html = await fetcher.fetch_page(url)
-        await fetcher.close()
 
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")

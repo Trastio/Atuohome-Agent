@@ -70,3 +70,22 @@ class ReviewFetcher:
             await self._browser.close()
         if self._playwright:
             await self._playwright.stop()
+        self._browser = None
+        self._playwright = None
+
+
+_shared_fetcher: ReviewFetcher | None = None
+
+
+def get_shared_fetcher() -> ReviewFetcher:
+    global _shared_fetcher
+    if _shared_fetcher is None:
+        _shared_fetcher = ReviewFetcher(headless=True)
+    return _shared_fetcher
+
+
+async def close_shared_fetcher():
+    global _shared_fetcher
+    if _shared_fetcher:
+        await _shared_fetcher.close()
+        _shared_fetcher = None

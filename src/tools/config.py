@@ -1,6 +1,6 @@
 """车型配置查询与对比工具"""
 import logging
-from src.scraper.fetcher import ReviewFetcher
+from src.scraper.fetcher import get_shared_fetcher
 
 logger = logging.getLogger(__name__)
 
@@ -18,11 +18,9 @@ TRIM_HINTS = {
 async def get_trims(series_id: str) -> dict:
     """获取车系下所有配置版本列表（版本名、指导价）"""
     try:
-        fetcher = ReviewFetcher(headless=True)
+        fetcher = get_shared_fetcher()
         url = f"https://www.autohome.com.cn/{series_id}/"
         html = await fetcher.fetch_page(url)
-        await fetcher.close()
-
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")
         trims = []
@@ -97,11 +95,9 @@ async def get_segment(model_id: str) -> dict:
 async def get_config(model_id: str) -> dict:
     """获取车型完整配置参数，按分类组织"""
     try:
-        fetcher = ReviewFetcher(headless=True)
+        fetcher = get_shared_fetcher()
         url = f"https://www.autohome.com.cn/{model_id}/config/"
         html = await fetcher.fetch_page(url)
-        await fetcher.close()
-
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "html.parser")
         config = {"model_id": model_id, "url": url, "categories": {}}

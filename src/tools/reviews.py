@@ -7,13 +7,12 @@ logger = logging.getLogger(__name__)
 async def fetch_reviews(series_id: str, max_pages: int | None = None) -> dict:
     """触发某车型口碑采集。series_id 为汽车之家车系 ID"""
     try:
-        from src.scraper.fetcher import ReviewFetcher
+        from src.scraper.fetcher import get_shared_fetcher
         from src.scraper.collector import ReviewCollector
 
-        fetcher = ReviewFetcher(headless=True)
+        fetcher = get_shared_fetcher()
         collector = ReviewCollector(fetcher)
         saved = await collector.collect(series_id, max_pages)
-        await fetcher.close()
         return {"saved": saved, "series_id": series_id, "status": "completed"}
     except Exception as e:
         logger.error(f"fetch_reviews error: {e}")

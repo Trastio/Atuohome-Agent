@@ -8,7 +8,7 @@ from src.api.schemas import (
 )
 from src.storage.db import session_scope
 from src.models.orm import OwnerReview, ReviewTag
-from src.scraper.fetcher import ReviewFetcher
+from src.scraper.fetcher import get_shared_fetcher
 from src.scraper.collector import ReviewCollector
 from src.nlp.llm_client import LLMClient
 from src.nlp.tagger import ReviewTagger
@@ -29,7 +29,7 @@ async def _run_collect_and_tag(task_id: str, input_str: str, max_pages: int | No
         _task_store[task_id]["status"] = "running"
         _task_store[task_id]["progress"] = "正在初始化..."
 
-        fetcher = ReviewFetcher(headless=True)
+        fetcher = get_shared_fetcher()
         collector = ReviewCollector(fetcher)
         llm = LLMClient(
             base_url=_get_env("LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
@@ -47,8 +47,6 @@ async def _run_collect_and_tag(task_id: str, input_str: str, max_pages: int | No
 
         with session_scope() as session:
             tag_count = await tagger.tag_batch(session)
-
-        await fetcher.close()
         _task_store[task_id]["status"] = "completed"
         _task_store[task_id]["progress"] = f"完成！采集 {saved} 条，提取 {tag_count} 个标签"
     except Exception as e:

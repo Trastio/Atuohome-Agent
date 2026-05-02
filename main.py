@@ -14,10 +14,16 @@ app.include_router(chat_router)
 
 
 @app.on_event("startup")
-def startup():
+async def startup():
     from src.storage.db import init_db
     init_db()
     init_tools()
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    from src.scraper.fetcher import close_shared_fetcher
+    await close_shared_fetcher()
 
 templates = Jinja2Templates(directory="src/web/templates")
 
