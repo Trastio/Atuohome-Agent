@@ -87,8 +87,8 @@ class AgentLoop:
                         if tc_delta.get("id"):
                             tool_calls[idx]["id"] += tc_delta["id"]
                         fn = tc_delta.get("function", {})
-                        tool_calls[idx]["name"] += fn.get("name", "")
-                        tool_calls[idx]["arguments"] += fn.get("arguments", "")
+                        tool_calls[idx]["name"] += fn.get("name") or ""
+                        tool_calls[idx]["arguments"] += fn.get("arguments") or ""
 
             if finish == "stop" and not tool_calls:
                 content = "".join(content_chunks)

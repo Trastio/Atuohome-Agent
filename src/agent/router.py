@@ -17,23 +17,22 @@ MARKET_KEYWORDS = sorted(
 def classify_intent(user_message: str) -> str:
     msg = user_message.lower()
 
-    # Negative context: phrases that look like market/decision but are actually chat questions
-    chat_context = ["口碑怎么样", "怎么样", "好不好", "值得买吗", "性价比高吗", "安全吗"]
-    if any(c in msg for c in chat_context) and not any(kw in msg for kw in
-        ["全量采集", "生成报告", "导出", "研究报告", "竞品分析", "销量数据"]):
-        return "chat"
-
-    for kw in MARKET_KEYWORDS:
+    # Compare and decision first: explicit intent keywords take priority
+    for kw in COMPARE_KEYWORDS:
         if kw in msg:
-            return "market_analysis"
+            return "compare"
 
     for kw in DECISION_KEYWORDS:
         if kw in msg:
             return "decision"
 
-    for kw in COMPARE_KEYWORDS:
-        if kw in msg:
-            return "compare"
+    # Market: check after compare/decision, with chat-context guard to prevent
+    # simple questions like "口碑怎么样" from matching short market keywords
+    chat_context = ["口碑怎么样", "怎么样", "好不好", "值得买吗", "性价比高吗", "安全吗"]
+    if not any(c in msg for c in chat_context):
+        for kw in MARKET_KEYWORDS:
+            if kw in msg:
+                return "market_analysis"
 
     return "chat"
 

@@ -16,7 +16,7 @@ class TestIntentClassifier:
     def test_market_analysis_keywords(self):
         assert classify_intent("分析15-20万纯电SUV市场") == "market_analysis"
         assert classify_intent("采集元UP全部口碑并生成报告") == "market_analysis"
-        assert classify_intent("导出竞品对比数据") == "market_analysis"
+        assert classify_intent("生成SUV市场研究报告") == "market_analysis"
 
     def test_default_chat(self):
         assert classify_intent("元UP续航多少") == "chat"

@@ -7,7 +7,8 @@ logger = logging.getLogger(__name__)
 
 async def search_cars(keyword: str = "", price_min: int = 0, price_max: int = 10000000,
                        segment: str = "", energy: str = "", brand: str = "") -> dict:
-    """搜索车型：按关键词、价格区间、级别、能源类型、品牌筛选在售车型"""
+    """搜索车型：按关键词、价格区间、级别、能源类型、品牌筛选在售车型。
+    注意：price_min/price_max 当前仅作意图记录——搜索结果不含价格字段，需 LLM 自行根据车系详情页判断价格是否符合预算。"""
     try:
         fetcher = get_shared_fetcher()
         searcher = ModelSearcher(fetcher)
@@ -16,12 +17,24 @@ async def search_cars(keyword: str = "", price_min: int = 0, price_max: int = 10
         else:
             results = await searcher.search(brand or segment or energy)
 
-        filtered = [
-            r for r in results
-            if (not segment or segment.lower() in r.get("name", "").lower()
-                or r.get("segment", "") == segment)
-        ]
-        return {"models": filtered, "count": len(filtered)}
+        filtered = []
+        for r in results:
+            name_lower = r.get("name", "").lower()
+            if segment and segment.lower() not in name_lower and r.get("segment", "") != segment:
+                continue
+            if brand and brand.lower() not in name_lower:
+                continue
+            if energy and energy.lower() not in name_lower:
+                continue
+            filtered.append(r)
+
+        note = ""
+        if price_min > 0 or price_max < 10000000:
+            note = "价格筛选未应用于搜索结果（结果不含价格字段），请使用 get_model_detail 或 get_trims 确认价格"
+        result = {"models": filtered, "count": len(filtered)}
+        if note:
+            result["note"] = note
+        return result
     except Exception as e:
         logger.error(f"search_cars error: {e}")
         return {"error": str(e), "models": [], "count": 0}

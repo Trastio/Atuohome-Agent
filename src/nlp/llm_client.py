@@ -137,6 +137,7 @@ class LLMClient:
             return {"pros": [], "cons": []}
 
     async def analyze(self, best_review: str, worst_review: str, max_retries: int = 3) -> dict:
+        import httpx
         user_prompt = self.build_prompt(best_review, worst_review)
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -150,4 +151,8 @@ class LLMClient:
             except RuntimeError:
                 if attempt == max_retries - 1:
                     return {"pros": [], "cons": [], "error": "rate_limited"}
-                raise
+            except (httpx.HTTPStatusError, httpx.RequestError) as e:
+                logger.warning(f"LLM HTTP error (attempt {attempt + 1}/{max_retries}): {e}")
+                if attempt == max_retries - 1:
+                    return {"pros": [], "cons": [], "error": str(e)}
+                await asyncio.sleep(1)

@@ -109,6 +109,18 @@ async def get_competitive_matrix(segment: str = "") -> dict:
         return {"error": str(e), "segment": segment}
 
 
+def _sanitize_csv_row(row: dict, headers: list) -> dict:
+    """Prevent CSV formula injection by prefixing dangerous chars with single quote."""
+    dangerous_prefixes = ("=", "+", "-", "@")
+    result = {}
+    for h in headers:
+        val = row.get(h, "")
+        if isinstance(val, str) and val.startswith(dangerous_prefixes):
+            val = "'" + val
+        result[h] = val
+    return result
+
+
 async def export_data(data: dict, format: str = "json") -> dict:
     """导出结构化数据为 JSON/CSV/Excel"""
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
@@ -122,7 +134,7 @@ async def export_data(data: dict, format: str = "json") -> dict:
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             writer = csv.DictWriter(f, fieldnames=headers)
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows([_sanitize_csv_row(r, headers) for r in rows])
     elif format == "xlsx":
         try:
             import openpyxl

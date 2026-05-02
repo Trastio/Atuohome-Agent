@@ -43,7 +43,7 @@ async def _periodic_cleanup():
         except asyncio.CancelledError:
             break
         except Exception:
-            pass
+            logging.getLogger(__name__).warning("Periodic cleanup failed", exc_info=True)
 
 
 app = FastAPI(title="汽车之家口碑分析 Agent", version="0.1.0", lifespan=lifespan)

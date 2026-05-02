@@ -117,14 +117,14 @@ class SessionManager:
         # Take the last keep_count messages, then walk forward to ensure
         # we don't start mid-tool-chain (tool result without its call).
         idx = max(0, len(non_system) - keep_count)
-        while idx < len(non_system) and non_system[idx]["role"] == "tool":
+        while idx > 0 and non_system[idx]["role"] == "tool":
             idx -= 1
         idx = max(0, idx)
         recent = non_system[idx:]
         # If still too many, trim from the front but never split a pair
         if len(recent) > keep_count:
             cut = len(recent) - keep_count
-            while cut < len(recent) and recent[cut]["role"] == "tool":
+            while cut > 0 and recent[cut]["role"] == "tool":
                 cut -= 1
             cut = max(0, cut)
             recent = recent[cut:]
