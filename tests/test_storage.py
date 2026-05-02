@@ -55,6 +55,7 @@ class TestStorage:
         )
         db_session.execute(stmt)
         db_session.commit()
+        db_session.expire_all()  # Core级upsert绕过了ORM，需刷新身份映射
 
         result = db_session.query(OwnerReview).filter_by(review_id="k_dup").first()
         assert result.best_review_text == "c"  # updated
