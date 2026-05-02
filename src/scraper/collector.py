@@ -4,7 +4,7 @@ import logging
 from src.scraper.fetcher import ReviewFetcher
 from src.scraper.parser import ReviewParser
 from src.scraper.searcher import ModelSearcher
-from src.storage.db import get_session
+from src.storage.db import session_scope
 from src.models.orm import OwnerReview
 from sqlalchemy.dialects.sqlite import insert
 
@@ -45,26 +45,25 @@ class ReviewCollector:
         return saved
 
     def _save_reviews(self, reviews: list[dict], model_id: str) -> int:
-        session = get_session()
-        count = 0
-        for r in reviews:
-            stmt = insert(OwnerReview).values(
-                review_id=r["review_id"],
-                owner_id=r["owner_id"],
-                model_full_name=r["model_full_name"],
-                model_id=model_id,
-                purchase_date=r.get("purchase_date"),
-                best_review_text=r["best_review_text"],
-                worst_review_text=r["worst_review_text"],
-                raw_json=r,
-            )
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["review_id"],
-                set_=dict(best_review_text=r["best_review_text"],
-                          worst_review_text=r["worst_review_text"])
-            )
-            session.execute(stmt)
-            count += 1
-        session.commit()
-        session.close()
+        with session_scope() as session:
+            count = 0
+            for r in reviews:
+                stmt = insert(OwnerReview).values(
+                    review_id=r["review_id"],
+                    owner_id=r["owner_id"],
+                    model_full_name=r["model_full_name"],
+                    model_id=model_id,
+                    purchase_date=r.get("purchase_date"),
+                    best_review_text=r["best_review_text"],
+                    worst_review_text=r["worst_review_text"],
+                    raw_json=r,
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["review_id"],
+                    set_=dict(best_review_text=r["best_review_text"],
+                              worst_review_text=r["worst_review_text"])
+                )
+                session.execute(stmt)
+                count += 1
+            session.commit()
         return count

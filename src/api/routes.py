@@ -6,7 +6,7 @@ from src.api.schemas import (
     FetchRequest, FetchResponse, TaskStatus, ReviewListResponse, ReviewOut,
     ReviewTagOut, AnalysisResponse, TagAggregation, VisualizationResponse,
 )
-from src.storage.db import get_session
+from src.storage.db import session_scope
 from src.models.orm import OwnerReview, ReviewTag
 from src.scraper.fetcher import ReviewFetcher
 from src.scraper.collector import ReviewCollector
@@ -45,9 +45,8 @@ async def _run_collect_and_tag(task_id: str, input_str: str, max_pages: int | No
         saved = await collector.collect(series_id, max_pages)
         _task_store[task_id]["progress"] = f"采集完成，共 {saved} 条口碑。开始 LLM 分析..."
 
-        session = get_session()
-        tag_count = await tagger.tag_batch(session)
-        session.close()
+        with session_scope() as session:
+            tag_count = await tagger.tag_batch(session)
 
         await fetcher.close()
         _task_store[task_id]["status"] = "completed"
@@ -76,47 +75,45 @@ async def fetch_status(task_id: str):
 
 @router.get("/models/{model_id}/reviews", response_model=ReviewListResponse)
 async def list_reviews(model_id: str, page: int = 1, page_size: int = 20):
-    session = get_session()
-    total = session.query(OwnerReview).filter(OwnerReview.model_id == model_id).count()
-    reviews = (
-        session.query(OwnerReview)
-        .filter(OwnerReview.model_id == model_id)
-        .order_by(OwnerReview.fetched_at.desc())
-        .offset((page - 1) * page_size).limit(page_size).all()
-    )
-    result = []
-    for r in reviews:
-        tags_q = session.query(ReviewTag).filter(ReviewTag.review_id == r.review_id).all()
-        tags_out = [ReviewTagOut(tag_name=t.tag_name, sentiment=t.sentiment,
-                                  source_text=t.source_text, confidence=t.confidence)
-                     for t in tags_q]
-        result.append(ReviewOut(
-            review_id=r.review_id, owner_id=r.owner_id or "匿名车主",
-            model_full_name=r.model_full_name, model_id=r.model_id,
-            purchase_date=r.purchase_date, best_review_text=r.best_review_text,
-            worst_review_text=r.worst_review_text, fetched_at=r.fetched_at, tags=tags_out,
-        ))
-    session.close()
+    with session_scope() as session:
+        total = session.query(OwnerReview).filter(OwnerReview.model_id == model_id).count()
+        reviews = (
+            session.query(OwnerReview)
+            .filter(OwnerReview.model_id == model_id)
+            .order_by(OwnerReview.fetched_at.desc())
+            .offset((page - 1) * page_size).limit(page_size).all()
+        )
+        result = []
+        for r in reviews:
+            tags_q = session.query(ReviewTag).filter(ReviewTag.review_id == r.review_id).all()
+            tags_out = [ReviewTagOut(tag_name=t.tag_name, sentiment=t.sentiment,
+                                      source_text=t.source_text, confidence=t.confidence)
+                         for t in tags_q]
+            result.append(ReviewOut(
+                review_id=r.review_id, owner_id=r.owner_id or "匿名车主",
+                model_full_name=r.model_full_name, model_id=r.model_id,
+                purchase_date=r.purchase_date, best_review_text=r.best_review_text,
+                worst_review_text=r.worst_review_text, fetched_at=r.fetched_at, tags=tags_out,
+            ))
     return ReviewListResponse(model_id=model_id, total=total, page=page, page_size=page_size, reviews=result)
 
 
 @router.get("/models/{model_id}/reviews/analysis", response_model=AnalysisResponse)
 async def get_analysis(model_id: str, top_n: int = 10):
     from sqlalchemy import func
-    session = get_session()
-    name_row = session.query(OwnerReview.model_full_name).filter(OwnerReview.model_id == model_id).first()
-    cnt = session.query(OwnerReview).filter(OwnerReview.model_id == model_id).count()
-    pros_q = (
-        session.query(ReviewTag.tag_name, func.count(ReviewTag.review_id.distinct()).label("cnt"))
-        .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "pro")
-        .group_by(ReviewTag.tag_name).order_by(func.count(ReviewTag.review_id.distinct()).desc()).limit(top_n).all()
-    )
-    cons_q = (
-        session.query(ReviewTag.tag_name, func.count(ReviewTag.review_id.distinct()).label("cnt"))
-        .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "con")
-        .group_by(ReviewTag.tag_name).order_by(func.count(ReviewTag.review_id.distinct()).desc()).limit(top_n).all()
-    )
-    session.close()
+    with session_scope() as session:
+        name_row = session.query(OwnerReview.model_full_name).filter(OwnerReview.model_id == model_id).first()
+        cnt = session.query(OwnerReview).filter(OwnerReview.model_id == model_id).count()
+        pros_q = (
+            session.query(ReviewTag.tag_name, func.count(ReviewTag.review_id.distinct()).label("cnt"))
+            .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "pro")
+            .group_by(ReviewTag.tag_name).order_by(func.count(ReviewTag.review_id.distinct()).desc()).limit(top_n).all()
+        )
+        cons_q = (
+            session.query(ReviewTag.tag_name, func.count(ReviewTag.review_id.distinct()).label("cnt"))
+            .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "con")
+            .group_by(ReviewTag.tag_name).order_by(func.count(ReviewTag.review_id.distinct()).desc()).limit(top_n).all()
+        )
     return AnalysisResponse(
         model_id=model_id, model_name=name_row[0] if name_row else model_id,
         review_count=cnt, insufficient_data=cnt < 5,

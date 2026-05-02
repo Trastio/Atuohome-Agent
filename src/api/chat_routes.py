@@ -13,7 +13,7 @@ from src.agent.sse import sse_event
 from src.agent.loop import AgentLoop
 from src.conversation.manager import SessionManager
 from src.tools.registry import ToolRegistry
-from src.storage.db import get_session
+from src.storage.db import session_scope
 from src.models.orm import Conversation
 
 router = APIRouter()
@@ -140,9 +140,8 @@ async def create_session(req: ChatSessionCreate):
 
 @router.get("/chat/sessions/{session_id}")
 async def get_session_info(session_id: str):
-    session = get_session()
-    conv = session.query(Conversation).filter_by(session_id=session_id).first()
-    session.close()
+    with session_scope() as session:
+        conv = session.query(Conversation).filter_by(session_id=session_id).first()
     if conv is None:
         raise HTTPException(404, "会话不存在")
     return {

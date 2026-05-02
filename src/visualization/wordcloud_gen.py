@@ -10,13 +10,12 @@ STOP_WORDS = {"的", "了", "是", "在", "和", "就", "都", "也", "还", "�
 
 
 def _load_review_texts(model_id: str, text_field: str) -> str:
-    from src.storage.db import get_session
+    from src.storage.db import session_scope
     from src.models.orm import OwnerReview
-    session = get_session()
-    reviews = session.query(getattr(OwnerReview, text_field)).filter(
-        OwnerReview.model_id == model_id
-    ).all()
-    session.close()
+    with session_scope() as session:
+        reviews = session.query(getattr(OwnerReview, text_field)).filter(
+            OwnerReview.model_id == model_id
+        ).all()
     return " ".join(r[0] for r in reviews if r[0])
 
 

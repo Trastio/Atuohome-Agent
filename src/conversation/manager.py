@@ -3,7 +3,7 @@ import uuid
 import logging
 from datetime import datetime, timezone
 from sqlalchemy.dialects.sqlite import insert
-from src.storage.db import get_session
+from src.storage.db import session_scope
 from src.models.orm import Conversation, UserPreference
 from src.agent.prompts import ALL_PROMPTS
 
@@ -20,43 +20,38 @@ class SessionManager:
         pref = self.get_preference(user_id)
         prompt_with_prefs = self._inject_preferences(system_prompt, pref)
         initial_msgs = [{"role": "system", "content": prompt_with_prefs}]
-        session = get_session()
-        conv = Conversation(session_id=session_id, user_id=user_id)
-        conv.set_messages(initial_msgs)
-        session.add(conv)
-        session.commit()
-        session.close()
+        with session_scope() as session:
+            conv = Conversation(session_id=session_id, user_id=user_id)
+            conv.set_messages(initial_msgs)
+            session.add(conv)
+            session.commit()
         return session_id, initial_msgs
 
     def resume_session(self, session_id: str) -> list | None:
-        session = get_session()
-        conv = session.query(Conversation).filter_by(session_id=session_id).first()
-        if conv is None or conv.is_expired:
-            session.close()
-            return None
-        conv.last_active_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        session.commit()
-        msgs = conv.messages_list
-        session.close()
+        with session_scope() as session:
+            conv = session.query(Conversation).filter_by(session_id=session_id).first()
+            if conv is None or conv.is_expired:
+                return None
+            conv.last_active_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            session.commit()
+            msgs = conv.messages_list
         return msgs
 
     def save_messages(self, session_id: str, messages: list):
-        session = get_session()
-        conv = session.query(Conversation).filter_by(session_id=session_id).first()
-        if conv:
-            truncated = self._truncate_context(messages)
-            conv.set_messages(truncated)
-            session.commit()
-        session.close()
+        with session_scope() as session:
+            conv = session.query(Conversation).filter_by(session_id=session_id).first()
+            if conv:
+                truncated = self._truncate_context(messages)
+                conv.set_messages(truncated)
+                session.commit()
 
     def get_preference(self, user_id: str) -> UserPreference:
-        session = get_session()
-        pref = session.query(UserPreference).filter_by(user_id=user_id).first()
-        if pref is None:
-            pref = UserPreference(user_id=user_id)
-            session.add(pref)
-            session.commit()
-        session.close()
+        with session_scope() as session:
+            pref = session.query(UserPreference).filter_by(user_id=user_id).first()
+            if pref is None:
+                pref = UserPreference(user_id=user_id)
+                session.add(pref)
+                session.commit()
         return pref
 
     def update_preference(self, user_id: str, **kwargs):
@@ -65,15 +60,14 @@ class SessionManager:
             total = sum(weights.values())
             if total > 0 and abs(total - 1.0) > 0.001:
                 kwargs["dimension_weights"] = {k: v / total for k, v in weights.items()}
-        session = get_session()
-        stmt = insert(UserPreference).values(user_id=user_id, **kwargs)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["user_id"],
-            set_={k: v for k, v in kwargs.items() if v is not None},
-        )
-        session.execute(stmt)
-        session.commit()
-        session.close()
+        with session_scope() as session:
+            stmt = insert(UserPreference).values(user_id=user_id, **kwargs)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["user_id"],
+                set_={k: v for k, v in kwargs.items() if v is not None},
+            )
+            session.execute(stmt)
+            session.commit()
 
     def _inject_preferences(self, prompt: str, pref: UserPreference) -> str:
         parts = [prompt]

@@ -40,30 +40,29 @@ async def get_sales_data(model_id: str, months: int = 6) -> dict:
 async def get_review_trends(model_id: str, period: str = "6m") -> dict:
     """口碑数量/情感/标签的时间变化趋势（基于已有数据库）"""
     try:
-        from src.storage.db import get_session
+        from src.storage.db import session_scope
         from src.models.orm import OwnerReview, ReviewTag
         from sqlalchemy import func, extract
 
-        session = get_session()
-        reviews = (
-            session.query(
-                func.strftime("%Y-%m", OwnerReview.fetched_at).label("month"),
-                func.count().label("cnt")
+        with session_scope() as session:
+            reviews = (
+                session.query(
+                    func.strftime("%Y-%m", OwnerReview.fetched_at).label("month"),
+                    func.count().label("cnt")
+                )
+                .filter(OwnerReview.model_id == model_id)
+                .group_by("month").order_by("month").all()
             )
-            .filter(OwnerReview.model_id == model_id)
-            .group_by("month").order_by("month").all()
-        )
 
-        pros_trend = (
-            session.query(
-                func.strftime("%Y-%m", OwnerReview.fetched_at).label("month"),
-                func.count().label("cnt")
+            pros_trend = (
+                session.query(
+                    func.strftime("%Y-%m", OwnerReview.fetched_at).label("month"),
+                    func.count().label("cnt")
+                )
+                .join(OwnerReview, ReviewTag.review_id == OwnerReview.review_id)
+                .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "pro")
+                .group_by("month").order_by("month").all()
             )
-            .join(OwnerReview, ReviewTag.review_id == OwnerReview.review_id)
-            .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "pro")
-            .group_by("month").order_by("month").all()
-        )
-        session.close()
 
         return {
             "model_id": model_id,

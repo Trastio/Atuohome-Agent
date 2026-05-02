@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from src.models.orm import Base
@@ -17,3 +18,13 @@ def get_session() -> Session:
     if _SessionLocal is None:
         raise RuntimeError("Database not initialized. Call init_db() first.")
     return _SessionLocal()
+
+
+@contextmanager
+def session_scope():
+    """Context manager that guarantees session.close() on exit."""
+    session = get_session()
+    try:
+        yield session
+    finally:
+        session.close()
