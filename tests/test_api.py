@@ -1,10 +1,9 @@
 import pytest
+from contextlib import contextmanager
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
 from src.storage.db import init_db, get_session
-from src.models.orm import Base, OwnerReview, ReviewTag
+from src.models.orm import OwnerReview, ReviewTag
 
 
 @pytest.fixture
@@ -13,31 +12,21 @@ def db_url(tmp_path):
 
 
 @pytest.fixture
-def engine(db_url):
-    e = create_engine(db_url)
-    Base.metadata.create_all(e)
-    return e
-
-
-@pytest.fixture
-def session(engine):
-    with Session(engine) as s:
-        yield s
-
-
-@pytest.fixture
-def client(db_url, engine):
+def client(db_url):
     init_db(db_url)
-
-    def override():
-        with Session(engine) as s:
-            yield s
-
     from main import app
-    app.dependency_overrides[get_session] = override
     with TestClient(app) as c:
         yield c
-    app.dependency_overrides.clear()
+
+
+@contextmanager
+def _session():
+    """Yield a session from the same factory used by session_scope()."""
+    s = get_session()
+    try:
+        yield s
+    finally:
+        s.close()
 
 
 def _seed_review(session, review_id="r001", model_id="m001",
@@ -101,10 +90,11 @@ class TestListReviews:
         assert data["total"] == 0
         assert data["reviews"] == []
 
-    def test_with_reviews(self, client, session):
-        _seed_review(session, model_id="m002")
-        _seed_tag(session, "r001", "空间", "pro", model_id="m002")
-        _seed_tag(session, "r001", "噪音", "con", model_id="m002")
+    def test_with_reviews(self, client):
+        with _session() as session:
+            _seed_review(session, model_id="m002")
+            _seed_tag(session, "r001", "空间", "pro", model_id="m002")
+            _seed_tag(session, "r001", "噪音", "con", model_id="m002")
 
         resp = client.get("/api/v1/models/m002/reviews")
         assert resp.status_code == 200
@@ -113,9 +103,10 @@ class TestListReviews:
         assert len(data["reviews"]) == 1
         assert len(data["reviews"][0]["tags"]) == 2
 
-    def test_pagination(self, client, session):
-        for i in range(5):
-            _seed_review(session, review_id=f"r{i:03d}", model_id="m003")
+    def test_pagination(self, client):
+        with _session() as session:
+            for i in range(5):
+                _seed_review(session, review_id=f"r{i:03d}", model_id="m003")
 
         resp = client.get("/api/v1/models/m003/reviews?page=1&page_size=2")
         assert resp.status_code == 200
@@ -136,13 +127,14 @@ class TestAnalysis:
         assert data["top_pros"] == []
         assert data["top_cons"] == []
 
-    def test_analysis_with_data(self, client, session):
-        for i in range(5):
-            rid = f"a{i:03d}"
-            _seed_review(session, review_id=rid, model_id="m005")
-            _seed_tag(session, rid, "空间大", "pro", model_id="m005")
-            _seed_tag(session, rid, "油耗低", "pro", model_id="m005")
-            _seed_tag(session, rid, "噪音大", "con", model_id="m005")
+    def test_analysis_with_data(self, client):
+        with _session() as session:
+            for i in range(5):
+                rid = f"a{i:03d}"
+                _seed_review(session, review_id=rid, model_id="m005")
+                _seed_tag(session, rid, "空间大", "pro", model_id="m005")
+                _seed_tag(session, rid, "油耗低", "pro", model_id="m005")
+                _seed_tag(session, rid, "噪音大", "con", model_id="m005")
 
         resp = client.get("/api/v1/models/m005/reviews/analysis?top_n=5")
         assert resp.status_code == 200
@@ -156,15 +148,16 @@ class TestAnalysis:
 
 
 class TestVisualization:
-    def test_viz_endpoint(self, client, session):
-        for i in range(6):
-            rid = f"v{i:03d}"
-            _seed_review(session, review_id=rid, model_id="m006",
-                         best="空间大 油耗低 外观漂亮",
-                         worst="噪音大 减震硬")
-            _seed_tag(session, rid, "空间", "pro", model_id="m006")
-            _seed_tag(session, rid, "油耗", "pro", model_id="m006")
-            _seed_tag(session, rid, "噪音", "con", model_id="m006")
+    def test_viz_endpoint(self, client):
+        with _session() as session:
+            for i in range(6):
+                rid = f"v{i:03d}"
+                _seed_review(session, review_id=rid, model_id="m006",
+                             best="空间大 油耗低 外观漂亮",
+                             worst="噪音大 减震硬")
+                _seed_tag(session, rid, "空间", "pro", model_id="m006")
+                _seed_tag(session, rid, "油耗", "pro", model_id="m006")
+                _seed_tag(session, rid, "噪音", "con", model_id="m006")
 
         resp = client.get("/api/v1/models/m006/reviews/visualization")
         assert resp.status_code == 200
@@ -178,13 +171,14 @@ class TestVisualization:
 
 
 class TestDashboard:
-    def test_dashboard_page(self, client, session):
-        for i in range(6):
-            rid = f"d{i:03d}"
-            _seed_review(session, review_id=rid, model_id="m007",
-                         best="空间宽敞 动力充沛", worst="噪音偏大 油耗偏高")
-            _seed_tag(session, rid, "空间", "pro", model_id="m007")
-            _seed_tag(session, rid, "噪音", "con", model_id="m007")
+    def test_dashboard_page(self, client):
+        with _session() as session:
+            for i in range(6):
+                rid = f"d{i:03d}"
+                _seed_review(session, review_id=rid, model_id="m007",
+                             best="空间宽敞 动力充沛", worst="噪音偏大 油耗偏高")
+                _seed_tag(session, rid, "空间", "pro", model_id="m007")
+                _seed_tag(session, rid, "噪音", "con", model_id="m007")
 
         resp = client.get("/dashboard/m007")
         assert resp.status_code == 200

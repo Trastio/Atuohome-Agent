@@ -12,9 +12,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from src.storage.db import init_db
+    from src.storage.db import init_db, _engine
     from src.api.chat_routes import init_tools
-    init_db()
+    if _engine is None:
+        init_db()
     init_tools()
     yield
     from src.scraper.fetcher import close_shared_fetcher
