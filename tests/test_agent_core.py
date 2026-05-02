@@ -148,6 +148,147 @@ class TestAgentLoop:
         assert call_count[0] == 2  # tool returned error → LLM retried
 
 
+class TestAgentLoopStreaming:
+    """Tests for run_streaming() — the production SSE code path."""
+
+    async def _stream_chunks(self, chunks: list[dict]):
+        for c in chunks:
+            yield c
+
+    @pytest.mark.asyncio
+    async def test_text_streaming(self):
+        """Text-only response yields text chunks then done event."""
+        mock_llm = AsyncMock()
+
+        async def stream_gen():
+            for chunk in [
+                {"choices": [{"delta": {"content": "您好"}, "finish_reason": None}]},
+                {"choices": [{"delta": {"content": "，有什么可以帮您？"}, "finish_reason": "stop"}]},
+            ]:
+                yield chunk
+
+        mock_llm.chat = AsyncMock(return_value=stream_gen())
+
+        loop = AgentLoop(llm_client=mock_llm, tools=[])
+        loop.add_user_message("你好")
+
+        events = []
+        async for event_type, data in loop.run_streaming():
+            events.append((event_type, data))
+
+        texts = [d["content"] for t, d in events if t == "text"]
+        assert "".join(texts) == "您好，有什么可以帮您？"
+        assert events[-1] == ("done", {})
+        assert mock_llm.chat.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_tool_call_streaming(self):
+        """Tool call yields tool_call event, executes, yields tool_result, continues."""
+        call_count = [0]
+
+        async def stream_gen():
+            call_count[0] += 1
+            if call_count[0] == 1:
+                for chunk in [
+                    {"choices": [{"delta": {"tool_calls": [
+                        {"index": 0, "id": "call_1", "function": {"name": "search_cars", "arguments": ""}}
+                    ]}, "finish_reason": None}]},
+                    {"choices": [{"delta": {"tool_calls": [
+                        {"index": 0, "function": {"arguments": '{"keyword": "元UP"}'}}
+                    ]}, "finish_reason": "stop"}]},
+                ]:
+                    yield chunk
+            else:
+                yield {"choices": [{"delta": {"content": "找到元UP，续航401km"}, "finish_reason": "stop"}]}
+
+        mock_llm = AsyncMock()
+        mock_llm.chat = AsyncMock(side_effect=lambda **kwargs: stream_gen())
+
+        async def search_cars_impl(keyword: str) -> dict:
+            return {"models": [{"name": "元UP", "price": 79800}]}
+
+        tools = [{"type": "function", "function": {
+            "name": "search_cars", "description": "搜索车型",
+            "parameters": {"type": "object", "properties": {"keyword": {"type": "string"}}},
+        }}]
+
+        loop = AgentLoop(llm_client=mock_llm, tools=tools,
+                         tool_functions={"search_cars": search_cars_impl})
+        loop.add_user_message("元UP怎么样")
+
+        events = []
+        async for event_type, data in loop.run_streaming():
+            events.append((event_type, data))
+
+        assert any(e[0] == "tool_call" for e in events)
+        assert any(e[0] == "tool_result" for e in events)
+        texts = [d["content"] for t, d in events if t == "text"]
+        assert "元UP" in "".join(texts)
+        assert events[-1] == ("done", {})
+        assert call_count[0] == 2
+
+    @pytest.mark.asyncio
+    async def test_tool_error_streaming(self):
+        """Tool failure yields error tool_result, LLM gets a chance to recover."""
+        call_count = [0]
+
+        async def stream_gen():
+            call_count[0] += 1
+            if call_count[0] == 1:
+                yield {"choices": [{"delta": {"tool_calls": [
+                    {"index": 0, "id": "call_1", "function": {"name": "get_config", "arguments": '{"model_id": "bad"}'}}
+                ]}, "finish_reason": "stop"}]}
+            else:
+                yield {"choices": [{"delta": {"content": "抱歉，无法找到该车型"}, "finish_reason": "stop"}]}
+
+        mock_llm = AsyncMock()
+        mock_llm.chat = AsyncMock(side_effect=lambda **kwargs: stream_gen())
+
+        async def get_config_impl(model_id: str) -> dict:
+            raise ValueError("车型不存在")
+
+        tools = [{"type": "function", "function": {
+            "name": "get_config", "description": "获取配置",
+            "parameters": {"type": "object", "properties": {"model_id": {"type": "string"}}},
+        }}]
+
+        loop = AgentLoop(llm_client=mock_llm, tools=tools,
+                         tool_functions={"get_config": get_config_impl})
+        loop.add_user_message("查配置")
+
+        events = []
+        async for event_type, data in loop.run_streaming():
+            events.append((event_type, data))
+
+        tool_results = [d for t, d in events if t == "tool_result"]
+        assert any("error" in d for d in tool_results)
+        assert call_count[0] == 2
+
+    @pytest.mark.asyncio
+    async def test_preloaded_messages(self):
+        """AgentLoop with preloaded messages skips system prompt injection."""
+        mock_llm = AsyncMock()
+
+        async def stream_gen():
+            yield {"choices": [{"delta": {"content": "好的"}, "finish_reason": "stop"}]}
+
+        mock_llm.chat = AsyncMock(return_value=stream_gen())
+
+        preloaded = [
+            {"role": "system", "content": "你是汽车顾问"},
+            {"role": "user", "content": "推荐SUV"},
+        ]
+        loop = AgentLoop(llm_client=mock_llm, tools=[], messages=preloaded)
+
+        events = []
+        async for event_type, data in loop.run_streaming():
+            events.append((event_type, data))
+
+        assert events[-1] == ("done", {})
+        # system prompt should be preserved
+        assert loop.messages[0]["role"] == "system"
+
+
 from src.agent.sse import sse_event
 
 
