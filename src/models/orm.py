@@ -47,8 +47,10 @@ class Conversation(Base):
     @property
     def is_expired(self) -> bool:
         from datetime import datetime, timedelta, timezone
+        if self.last_active_at is None:
+            return False
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        last = self.last_active_at.replace(tzinfo=None) if self.last_active_at and self.last_active_at.tzinfo else self.last_active_at
+        last = self.last_active_at.replace(tzinfo=None) if self.last_active_at.tzinfo else self.last_active_at
         return now - last > timedelta(hours=24)
 
     @property
