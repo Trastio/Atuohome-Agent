@@ -136,19 +136,28 @@ async def compare_configs(model_ids: list[str]) -> dict:
         configs[mid] = await get_config(mid)
 
     diff = {}
-    all_keys = set()
     for cfg in configs.values():
+        mid = cfg.get("model_id", "?")
         for cat, params in cfg.get("categories", {}).items():
-            all_keys.add(cat)
             if cat not in diff:
                 diff[cat] = {}
             for k, v in params.items():
                 if k not in diff[cat]:
                     diff[cat][k] = {}
-                diff[cat][k][cfg.get("model_id", "?")] = v
+                diff[cat][k][mid] = v
+
+    # Filter to only params where values differ across models
+    filtered_diff = {}
+    for cat, params in diff.items():
+        for k, vals in params.items():
+            unique_vals = set(str(v) for v in vals.values())
+            if len(unique_vals) > 1:
+                if cat not in filtered_diff:
+                    filtered_diff[cat] = {}
+                filtered_diff[cat][k] = vals
 
     return {
         "model_ids": model_ids,
-        "differences": diff,
+        "differences": filtered_diff,
         "note": "仅展示存在差异的参数行",
     }

@@ -166,9 +166,21 @@ async def chat_send(req: ChatRequest):
                     if fn:
                         try:
                             args = json.loads(tc.arguments)
-                            output = await fn(**args)
+                            from src.tools.params import validate_params
+                            td = next((t for t in tools if t["function"]["name"] == tc.name), None)
+                            if td:
+                                valid, err_msg = validate_params(args, td["function"].get("parameters", {}))
+                                if not valid:
+                                    result = ToolResult(tool_call_id=tc.id, name=tc.name, error=err_msg)
+                                    messages.append(AgentMessage.make_tool_result(result))
+                                    yield sse_event("tool_result", {"name": tc.name, "error": result.error})
+                                    continue
+                            output = await asyncio.wait_for(fn(**args), timeout=60.0)
                             content = json.dumps(output, ensure_ascii=False)
                             result = ToolResult(tool_call_id=tc.id, name=tc.name, content=content)
+                        except asyncio.TimeoutError:
+                            result = ToolResult(tool_call_id=tc.id, name=tc.name,
+                                               error="工具执行超时（60秒）")
                         except Exception as e:
                             result = ToolResult(tool_call_id=tc.id, name=tc.name, error=str(e))
                     else:

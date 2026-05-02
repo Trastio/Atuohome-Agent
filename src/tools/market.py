@@ -56,9 +56,10 @@ async def get_review_trends(model_id: str, period: str = "6m") -> dict:
 
         pros_trend = (
             session.query(
-                func.strftime("%Y-%m", ReviewTag.model_id).label("month"),
+                func.strftime("%Y-%m", OwnerReview.fetched_at).label("month"),
                 func.count().label("cnt")
             )
+            .join(OwnerReview, ReviewTag.review_id == OwnerReview.review_id)
             .filter(ReviewTag.model_id == model_id, ReviewTag.sentiment == "pro")
             .group_by("month").order_by("month").all()
         )
@@ -145,23 +146,26 @@ async def export_data(data: dict, format: str = "json") -> dict:
 _scheduled_tasks: dict[str, dict] = {}
 
 
-async def schedule_task(task_type: str, model_id: str, frequency: str = "weekly",
-                         action: str = "create") -> dict:
+async def schedule_task(task_type: str = "", model_id: str = "", frequency: str = "weekly",
+                         action: str = "create", task_id: str = "") -> dict:
     """创建/查询/暂停/删除周期性任务"""
     if action == "create":
-        task_id = f"sched_{len(_scheduled_tasks):04d}"
-        _scheduled_tasks[task_id] = {
-            "task_id": task_id, "type": task_type, "model_id": model_id,
+        tid = f"sched_{len(_scheduled_tasks):04d}"
+        _scheduled_tasks[tid] = {
+            "task_id": tid, "type": task_type, "model_id": model_id,
             "frequency": frequency, "status": "active",
         }
-        return {"task_id": task_id, "status": "active", "message": f"已创建{frequency}采集任务"}
+        return {"task_id": tid, "status": "active", "message": f"已创建{frequency}采集任务"}
     elif action == "list":
         return {"tasks": list(_scheduled_tasks.values())}
     elif action == "pause":
-        if model_id in _scheduled_tasks:
-            _scheduled_tasks[model_id]["status"] = "paused"
-        return {"status": "paused"}
+        if task_id and task_id in _scheduled_tasks:
+            _scheduled_tasks[task_id]["status"] = "paused"
+            return {"status": "paused", "task_id": task_id}
+        return {"error": "请提供有效的 task_id"}
     elif action == "delete":
-        _scheduled_tasks.pop(model_id, None)
-        return {"status": "deleted"}
+        if task_id and task_id in _scheduled_tasks:
+            _scheduled_tasks.pop(task_id, None)
+            return {"status": "deleted", "task_id": task_id}
+        return {"error": "请提供有效的 task_id"}
     return {"error": "未知操作，支持: create/list/pause/delete"}

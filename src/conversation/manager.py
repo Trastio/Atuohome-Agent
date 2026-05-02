@@ -60,6 +60,11 @@ class SessionManager:
         return pref
 
     def update_preference(self, user_id: str, **kwargs):
+        if "dimension_weights" in kwargs and kwargs["dimension_weights"]:
+            weights = kwargs["dimension_weights"]
+            total = sum(weights.values())
+            if total > 0 and abs(total - 1.0) > 0.001:
+                kwargs["dimension_weights"] = {k: v / total for k, v in weights.items()}
         session = get_session()
         stmt = insert(UserPreference).values(user_id=user_id, **kwargs)
         stmt = stmt.on_conflict_do_update(

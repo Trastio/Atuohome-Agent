@@ -78,5 +78,6 @@ class UserPreference(Base):
 
     @property
     def dimension_weights_dict(self) -> dict:
-        return self.dimension_weights or {
+        weights = self.dimension_weights or {
             "续航": 0.2, "安全": 0.2, "舒适": 0.2, "颜值": 0.2, "性价比": 0.2}
+        return dict(weights)

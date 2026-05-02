@@ -11,7 +11,11 @@ def db_session(tmp_path):
     session = get_session()
     yield session
     session.close()
-    # Windows: SQLite may still hold file handle; tmp_path auto-cleanup handles this
+    import src.storage.db as db_mod
+    if db_mod._engine:
+        db_mod._engine.dispose()
+        db_mod._engine = None
+        db_mod._SessionLocal = None
 
 
 class TestStorage:
