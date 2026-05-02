@@ -45,8 +45,19 @@ def generate_wordcloud_image(model_id: str, sentiment: str = "pro") -> str:
     if not frequencies:
         return ""
 
+    import os as _os
+    font = None
+    for candidate in [
+        "C:/Windows/Fonts/msyh.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ]:
+        if _os.path.exists(candidate):
+            font = candidate
+            break
+
     wc = WordCloud(
-        font_path="C:/Windows/Fonts/msyh.ttc",
+        font_path=font,
         width=800, height=500,
         background_color="white",
         colormap=colormap,

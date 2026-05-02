@@ -25,7 +25,9 @@ async def shutdown():
     from src.scraper.fetcher import close_shared_fetcher
     await close_shared_fetcher()
 
-templates = Jinja2Templates(directory="src/web/templates")
+from pathlib import Path
+_tpl_dir = Path(__file__).parent / "src" / "web" / "templates"
+templates = Jinja2Templates(directory=str(_tpl_dir))
 
 
 @app.get("/health")
