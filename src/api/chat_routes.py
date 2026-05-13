@@ -221,6 +221,42 @@ async def _ensure_tools():
         init_tools()
 
 
+_components_available = {
+    "skill_loader": False,
+    "task_manager": False,
+    "background_manager": False,
+}
+
+
+async def init_components():
+    """Initialize optional components with graceful degradation."""
+    global _components_available
+
+    try:
+        from src.agent.skills import get_skill_loader
+        loader = get_skill_loader()
+        _components_available["skill_loader"] = True
+        logger.info("SkillLoader initialized (%d skills)", len(loader.skills))
+    except Exception as e:
+        logger.error("SkillLoader failed: %s", e)
+
+    try:
+        from src.agent.task_manager import get_task_manager
+        await get_task_manager()
+        _components_available["task_manager"] = True
+        logger.info("TaskManager initialized")
+    except Exception as e:
+        logger.error("TaskManager failed: %s", e)
+
+    try:
+        from src.agent.background import get_background_manager
+        await get_background_manager()
+        _components_available["background_manager"] = True
+        logger.info("BackgroundManager initialized")
+    except Exception as e:
+        logger.error("BackgroundManager failed (degraded): %s", e)
+
+
 _llm_client: BaseLLMClient | None = None
 _llm_lock = asyncio.Lock()
 
