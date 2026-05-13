@@ -173,6 +173,20 @@ def init_tools():
     _registry.register(background_run)
     _registry.register(check_background)
 
+    _register_default_executors()
+
+
+def _register_default_executors():
+    """Register default background executors lazily via sync wrapper."""
+    from src.agent.background import _pending_registrations
+    from src.tools.reviews import fetch_reviews
+    from src.tools.market import get_competitive_matrix, export_data
+    _pending_registrations.extend([
+        ("fetch_reviews", fetch_reviews),
+        ("competitive_matrix", get_competitive_matrix),
+        ("export_data", export_data),
+    ])
+
 
 async def _ensure_tools():
     global _registry

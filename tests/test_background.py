@@ -6,7 +6,7 @@ from src.agent.background import BackgroundManager, RetryPolicy
 class TestBackgroundManager:
     @pytest.mark.asyncio
     async def test_submit_returns_task_id(self):
-        mgr = BackgroundManager(semaphore=2, persist=False)
+        mgr = BackgroundManager(concurrency=2, persist=False)
         mgr.register_executor("test_type", self._ok_executor)
         task_id = await mgr.submit(task_type="test_type", params={"key": "val"})
         assert task_id is not None
@@ -14,7 +14,7 @@ class TestBackgroundManager:
 
     @pytest.mark.asyncio
     async def test_check_status(self):
-        mgr = BackgroundManager(semaphore=2, persist=False)
+        mgr = BackgroundManager(concurrency=2, persist=False)
         mgr.register_executor("test_type", self._slow_executor)
         task_id = await mgr.submit(task_type="test_type", params={})
         task = mgr.check(task_id)
@@ -24,7 +24,7 @@ class TestBackgroundManager:
     @pytest.mark.asyncio
     async def test_completion_callback(self):
         results = []
-        mgr = BackgroundManager(semaphore=2, persist=False)
+        mgr = BackgroundManager(concurrency=2, persist=False)
         mgr.register_executor("test_type", self._ok_executor)
         mgr.subscribe(lambda tid, status, result: results.append((tid, status, result)))
         task_id = await mgr.submit(task_type="test_type", params={})
@@ -40,7 +40,7 @@ class TestBackgroundManager:
             if attempt[0] < 3:
                 raise RuntimeError("fail")
             return {"ok": True}
-        mgr = BackgroundManager(semaphore=2, persist=False,
+        mgr = BackgroundManager(concurrency=2, persist=False,
                                 default_retry=RetryPolicy(max_retries=3, initial_delay=0.1, max_delay=1.0))
         mgr.register_executor("retry_type", fail_executor)
         task_id = await mgr.submit(task_type="retry_type", params={})
@@ -58,7 +58,7 @@ class TestBackgroundManager:
             await asyncio.sleep(0.3)
             running[0] -= 1
             return {"done": True}
-        mgr = BackgroundManager(semaphore=2, persist=False)
+        mgr = BackgroundManager(concurrency=2, persist=False)
         mgr.register_executor("slow", slow_executor)
         ids = [await mgr.submit(task_type="slow", params={}) for _ in range(4)]
         await asyncio.sleep(2)
