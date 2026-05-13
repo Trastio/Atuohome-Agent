@@ -1,101 +1,66 @@
-## 背景
+## Architecture
 
-当前项目处于初始化阶段，尚无任何代码。汽车之家是国内最大的汽车信息平台，其口碑页面采用 SSR 渲染，DOM 结构较复杂，反爬策略中等（频率限制、User-Agent 校验，暂未发现验证码）。
+### Overview
 
-每条车主口碑的页面结构天然分为两个核心区域：
-- **最满意**：车主认为该车的优点（→ 提取为买点）
-- **最不满意**：车主认为该车的缺点（→ 提取为槽点）
-
-此外页面还包含结构化元数据：车主昵称、车型全称、购车日期等。
-
-真实口碑示例（元UP 2025款 智驾版 401KM 活力版）：
-> 车主「阿飞喜欢车」— 最满意：用电低成本、空间表现好。最不满意：高速静音差、内饰硬塑料、新车味道大、车机应用生态少。
-
-## 目标 / 非目标
-
-**目标：**
-- 支持按车系/车型筛选采集口碑列表，含分页爬取与去重
-- 解析车主昵称（owner_id）和车型全称（model_full_name）
-- 结构化存储每条口碑为：车主ID + 车型全称 + 最满意原文 + 最不满意原文 + 元数据
-- 使用 LLM + Prompt 对"最满意"和"最不满意"分别进行语义分析，生成买点标签列表和槽点标签列表
-- 输出格式：`{车主ID, 车型全称, 买点:[...], 槽点:[...]}`
-- 提供 REST API 查询逐条分析结果和全车型聚合数据
-- 提供数据可视化：买点/槽点频次柱状图、关键词词云
-
-**非目标：**
-- 不支持图片/视频口碑的解析（仅文本）
-- 不构建实时监控/舆情预警系统
-- 不做跨网站的对比（仅汽车之家）
-- 不支持语音口碑
-
-## 技术决策
-
-| 决策 | 选型 | 理由 | 备选方案 |
-|------|------|------|---------|
-| 爬虫框架 | Playwright (Python) | 汽车之家口碑页为 SSR 动态加载，需 JS 渲染；Playwright 比 Selenium 启动快，反爬指纹更难检测 | requests+BeautifulSoup（无法处理JS渲染）、Selenium（启动慢） |
-| 数据存储 | SQLite + SQLAlchemy | SQLite 零配置适合本机 Agent 场景，ORM 保证可迁移 | MongoDB（文档型也适合，但结构化查询不如SQL） |
-| 标签提取 | LLM + Prompt（deepseek-v4-pro） | 语义理解能力强，能识别隐含表达（如"告别了焦虑"→用车成本低），自动归一化同义词，标签可读性远超 TF-IDF | TF-IDF（词频统计，无法理解语境）；BERT 微调（需标注数据+GPU） |
-| 词云分词 | jieba | 词频统计天然适合词云，与 LLM 提取的标签互补 | pkuseg（更准但重） |
-| API 框架 | FastAPI (Python) | 性能好、自动生成 OpenAPI 文档、类型安全 | Flask（需额外插件）、Django（过重） |
-| 可视化 | pyecharts + matplotlib | pyecharts 生成水平柱状图，matplotlib 生成词云；均可输出 HTML/PNG | Plotly（更重）、纯前端 ECharts（需额外前端工程） |
-
-## 标签提取 Prompt 设计
+实现车主口碑采集系统的现代化改造，适配汽车之家口碑页面的 Next.js SPA 重构。核心设计：**AJAX API 优先 + HTML 解析降级双通道**，自动提取关键词标签。
 
 ```
-你是一位汽车产品分析师。请分析以下车主口碑文本，从中提取买点（优点）和槽点（缺点）标签。
-
-规则：
-1. 标签不超过8个字，使用汽车行业通用表述（如"用电成本低""高速隔音差"）
-2. 只提取有明确评价倾向的内容，忽略纯客观事实描述
-3. 每个标签附带 0-1 之间的置信度和原始句子片段
-4. 输出严格JSON格式
-
-示例输入：
-最满意：用电带来的极致省心……电费才花了三百多块钱……空间表现同样让人惊喜……
-最不满意：高速行驶时胎噪和风噪就比较明显了……内饰用了较多硬塑料……
-
-示例输出：
-{"pros":[{"tag":"用电成本极低","confidence":0.95,"source":"电费才花了三百多块钱"},{"tag":"后排空间宽敞","confidence":0.90,"source":"空间表现同样让人惊喜"}],"cons":[{"tag":"高速隔音差","confidence":0.90,"source":"胎噪和风噪就比较明显"},{"tag":"内饰塑料感强","confidence":0.85,"source":"内饰用了较多硬塑料"}]}
-
-现在分析以下口碑：
-最满意：{best_review_text}
-最不满意：{worst_review_text}
+采集请求 → collector.py
+         → AJAX API (club.app.autohome.com.cn) → JSON 数据提取
+         → 降级：Playwright HTML 解析 → Next.js SPA 页面结构
+         → extract_tags() 关键词匹配 → 买点/槽点标签
+         → SQLAlchemy ORM → SQLite 存储
 ```
 
-## 数据模型
+### Key Design Decisions
+
+**1. AJAX API 优先策略**
+汽车之家口碑页面已从传统服务端渲染迁移到 Next.js SPA。直接调用 AJAX API（`club.app.autohome.com.cn`）获取结构化 JSON 数据，比 HTML 解析更可靠、更快。
+
+**2. HTML 解析降级**
+当 AJAX API 不可用时，降级到 Playwright 渲染页面后解析。需要处理 Next.js SPA 的动态内容加载和哈希化 CSS 类名。
+
+**3. 自动关键词标签提取**
+采集时通过 `extract_tags()` 函数自动从口碑原文中提取买点/槽点关键词标签，无需等待 LLM 分析。使用预定义的关键词词典匹配，支持情感过滤（正面标签不出现在槽点中）。
+
+**4. URL 格式更新**
+口碑页面 URL 从 `/koubei/{series_id}/` 变更为 `/{series_id}/`，移除了 `/koubei/` 路径段。
+
+**5. 反爬标签清理**
+参数名和参数值中的 HTML 反爬标签（如 `<span class='hs_kw43_configpp'></span>`）在数据提取时自动清除。
+
+### Module Map
+
+| 模块 | 职责 | 关键文件 |
+|------|------|----------|
+| `src/scraper/collector.py` | 口碑采集主逻辑，AJAX API + HTML 双通道 | collector.py |
+| `src/scraper/parser.py` | HTML 页面解析器，适配 Next.js SPA | parser.py |
+| `src/scraper/selectors.py` | CSS 选择器定义，哈希化类名映射 | selectors.py |
+| `src/scraper/fetcher.py` | Playwright 页面获取器，共享浏览器实例 | fetcher.py |
+| `src/models/orm.py` | ORM 模型：OwnerReview, ReviewTag | orm.py |
+| `src/tools/reviews.py` | 口碑分析工具，含降级标签提取 | reviews.py |
+
+### Data Flow
 
 ```
-OwnerReview
-├── review_id: str (PK)        — 汽车之家口碑唯一ID
-├── owner_id: str              — 车主昵称，如"阿飞喜欢车"
-├── model_full_name: str       — 车型全称，如"元UP 2025款 智驾版 401KM 活力版"
-├── model_id: str              — 车型编码，用于查询筛选
-├── purchase_date: date
-├── best_review_text: str      — 最满意原文
-├── worst_review_text: str     — 最不满意原文
-├── raw_json: JSON             — 原始页面数据备份
-└── fetched_at: datetime
-
-ReviewTag
-├── id: int (PK)
-├── review_id: str (FK)        — 关联 OwnerReview
-├── owner_id: str              — 冗余
-├── model_full_name: str       — 冗余
-├── tag_name: str              — LLM 输出的标签名，如"用电成本极低"
-├── sentiment: enum(pro, con)  — pro=买点, con=槽点
-├── source_text: str           — LLM 输出的原始句子片段
-└── confidence: float          — LLM 输出的置信度
+fetch_reviews(series_id)
+  → collector.collect_reviews(series_id, max_pages)
+    → 尝试 AJAX API
+      → GET club.app.autohome.com.cn/.../koubeilist
+      → 解析 JSON → 提取口碑列表
+    → 降级 HTML 解析
+      → fetcher.fetch_page(url)
+      → parser.parse_review_page(html)
+      → 提取满意/不满意/评分/日期
+    → extract_tags(content, sentiment_hint)
+      → 关键词词典匹配 → 买点/槽点标签
+    → _save_reviews()
+      → SQLAlchemy session → OwnerReview + ReviewTag
+  → 返回采集条数
 ```
 
-## 风险与应对
+### Trade-offs
 
-- **[反爬封禁]** 高频请求可能触发 IP 封禁 → 随机延迟(2-5s)、UA 轮换池、请求间隔递增
-- **[DOM变更]** 汽车之家改版导致解析规则失效 → 解析规则与爬虫逻辑分层，定义 `Selectors` 配置类便于快速修复
-- **[LLM 稳定性]** 偶发 JSON 格式不合法或标签质量波动 → 设置 temperature=0，JSON 解析异常时重试1次，做好 schema 校验
-- **[LLM 速率限制]** 批量分析口碑可能触发 API 限流 → 逐条分析间隔 1-2s，支持断点续传
-- **[车主昵称缺失]** 部分口碑可能匿名发布 → 降级为"匿名车主+序号"
-- **[数据合规]** 大规模爬取可能触及法律边界 → 仅采集公开口碑数据，不做用户隐私关联，标注数据来源
-
-## 待定问题
-
-- 是否需要支持 cookie 登录以采集更多页数？（当前非登录态约可浏览前50页）
+- **关键词匹配 vs LLM 提取**：关键词匹配速度快、零成本，但覆盖面有限；LLM 提取更全面但成本高、速度慢。当前采用关键词优先 + LLM 降级策略
+- **AJAX API 稳定性**：API 接口可能随网站更新变化，需要持续维护
+- **哈希化 CSS 类名**：Next.js 构建会生成哈希化类名，网站更新后选择器可能失效

@@ -2,16 +2,25 @@
 
 ### Requirement: 按车型获取车主口碑
 
-系统应能从汽车之家获取指定车型的车主口碑数据，支持分页查询和可配置的每页数量。
+系统应从汽车之家获取指定车型的车主口碑数据，采用 AJAX API 优先 + HTML 解析降级双通道策略。
 
-系统应将每条口碑解析为结构化字段：口碑 ID（review_id）、车主昵称（owner_id）、车型全称（model_full_name）、购车日期、最满意原文（best_review_text）、最不满意原文（worst_review_text）。
+AJAX API 通道：直接调用 `club.app.autohome.com.cn` 口碑列表 API 获取结构化 JSON 数据。
+
+HTML 解析降级通道：AJAX API 不可用时，使用 Playwright 渲染 Next.js SPA 页面后解析。URL 格式为 `/{series_id}/`（已移除 `/koubei/` 路径段）。
+
+系统应将每条口碑解析为结构化字段：口碑 ID（review_id）、车主昵称（owner_id）、车型全称（model_full_name）、购车日期、最满意原文（best_review_text）、最不满意原文（worst_review_text）、各维度评分。
 
 系统应在多次采集间通过 review_id 进行去重。
 
-#### Scenario: 正常获取口碑
+#### Scenario: 正常获取口碑（AJAX API）
 
-- **WHEN** 用户以有效车型 ID 请求口碑，使用默认分页参数
-- **THEN** 系统返回口碑列表，每条包含：车主昵称（如"阿飞喜欢车"）、车型全称（如"元UP 2025款 智驾版 401KM 活力版"）、最满意原文、最不满意原文、以及全部元数据字段，附总条数和分页信息
+- **WHEN** 用户以有效车型 ID 请求口碑，AJAX API 可用
+- **THEN** 系统通过 API 获取结构化 JSON 数据，解析为口碑列表，每条包含完整字段
+
+#### Scenario: AJAX API 不可用时降级
+
+- **WHEN** AJAX API 返回错误或超时
+- **THEN** 系统降级到 Playwright HTML 解析，使用更新后的 CSS 选择器提取口碑数据
 
 #### Scenario: 车主昵称缺失
 
@@ -36,6 +45,24 @@
 
 - **WHEN** 用户以指定 `since` 时间戳请求口碑采集
 - **THEN** 系统仅采集该时间之后发布的口碑，不重复获取或存储已有口碑
+
+### Requirement: 自动关键词标签提取
+
+系统应在采集时自动通过关键词匹配提取买点/槽点标签（`extract_tags` 函数），无需等待 LLM 分析。
+
+关键词匹配使用预定义的词典，支持情感过滤：正面标签不出现在槽点中，负面标签不出现在买点中。
+
+当 `get_review_analysis` 工具发现 ReviewTag 为空时，应自动从 OwnerReview 原文实时提取关键词标签作为降级方案。
+
+#### Scenario: 采集时自动提取标签
+
+- **WHEN** 口碑"最满意"部分包含"用电带来的极致省心和低成本"，"最不满意"部分包含"高速行驶时胎噪和风噪就比较明显了"
+- **THEN** 系统自动提取买点标签["用车成本低"]和槽点标签["高速隔音差"]
+
+#### Scenario: 情感过滤
+
+- **WHEN** 口碑"最不满意"部分包含"空间表现同样让人惊喜"
+- **THEN** 该正面标签不会出现在槽点标签列表中
 
 ### Requirement: 礼貌爬取限速
 
