@@ -1,5 +1,4 @@
 import pytest
-import copy
 from src.agent.compression import (
     MainAgentCompression, SubagentCompression, compress_messages,
     _fix_message_pairs,
@@ -53,6 +52,13 @@ class TestMainAgentMicroCompact:
         strategy.micro_compact(msgs)
         assert msgs[-1]["content"] == original_content
 
+    def test_compacted_content_includes_tool_name(self):
+        msgs = _make_messages(n_tools=3, tool_result_size=600)
+        strategy = MainAgentCompression(micro_keep_recent=1, micro_min_length=500)
+        result = strategy.micro_compact(msgs)
+        compacted = [m for m in result if m.get("role") == "tool" and "now compacted" in m.get("content", "")]
+        assert any("get_config" in m["content"] for m in compacted)
+
 
 class TestMainAgentAutoCompact:
     def test_keeps_system_plus_recent(self):
@@ -61,6 +67,16 @@ class TestMainAgentAutoCompact:
         result = strategy.auto_compact(msgs)
         assert result[0]["role"] == "system"
         assert len(result) <= 6  # system + 5 recent
+
+    def test_should_auto_compact_above_threshold(self):
+        msgs = [{"role": "user", "content": "x" * 1000}] * 500
+        strategy = MainAgentCompression(auto_threshold_chars=100_000)
+        assert strategy.should_auto_compact(msgs) is True
+
+    def test_should_not_auto_compact_below_threshold(self):
+        msgs = _make_messages(n_tools=2)
+        strategy = MainAgentCompression(auto_threshold_chars=999_999)
+        assert strategy.should_auto_compact(msgs) is False
 
 
 class TestSubagentMicroCompact:
@@ -119,6 +135,39 @@ class TestFixMessagePairs:
         tool_msgs = [m for m in result if m.get("role") == "tool"]
         assert len(tool_msgs) == 1
 
+    def test_multi_tool_partial_survival(self):
+        """Assistant with 3 tool_calls, only 1 result survives — keeps both."""
+        msgs = [
+            AgentMessage.make_system("sys"),
+            AgentMessage.make_assistant_with_tools([
+                ToolCall(id="call_a", name="search", arguments='{}'),
+                ToolCall(id="call_b", name="get_config", arguments='{}'),
+                ToolCall(id="call_c", name="compare", arguments='{}'),
+            ]),
+            AgentMessage.make_tool_result(
+                ToolResult(tool_call_id="call_b", name="get_config", content="result_b")
+            ),
+        ]
+        result = _fix_message_pairs(msgs)
+        assistants = [m for m in result if m.get("role") == "assistant"]
+        tool_msgs = [m for m in result if m.get("role") == "tool"]
+        assert len(assistants) == 1  # assistant kept (partial match)
+        assert len(tool_msgs) == 1  # only call_b result kept
+
+    def test_cascade_orphan_cleanup(self):
+        """Removing orphan tool result exposes orphan assistant, which then gets removed."""
+        msgs = [
+            AgentMessage.make_system("sys"),
+            AgentMessage.make_assistant_with_tools([
+                ToolCall(id="orphan_call", name="ghost", arguments='{}')
+            ]),
+            AgentMessage.make_user("hello"),
+        ]
+        result = _fix_message_pairs(msgs)
+        # assistant had tool_calls but no results at all — should be removed
+        assistants = [m for m in result if m.get("role") == "assistant" and m.get("tool_calls")]
+        assert len(assistants) == 0
+
 
 class TestCompressMessages:
     def test_only_micro_when_below_auto_threshold(self):
@@ -127,3 +176,9 @@ class TestCompressMessages:
                                         auto_threshold_chars=999_999)
         result = compress_messages(msgs, strategy)
         assert result[0]["role"] == "system"
+
+    def test_auto_triggers_when_above_threshold(self):
+        msgs = [{"role": "user", "content": "x" * 1000}] * 500
+        strategy = MainAgentCompression(auto_threshold_chars=100_000, auto_keep_recent=10)
+        result = compress_messages(msgs, strategy)
+        assert len(result) <= 11  # system (if any) + 10 recent

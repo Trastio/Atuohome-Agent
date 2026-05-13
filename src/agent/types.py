@@ -37,8 +37,8 @@ class AgentMessage:
         return {"role": "assistant", "content": text}
 
     @staticmethod
-    def make_assistant_with_tools(tool_calls: list[ToolCall]) -> dict:
-        return {
+    def make_assistant_with_tools(tool_calls: list[ToolCall], reasoning_content: str = "") -> dict:
+        msg = {
             "role": "assistant",
             "content": None,
             "tool_calls": [
@@ -50,12 +50,16 @@ class AgentMessage:
                 for tc in tool_calls
             ],
         }
+        if reasoning_content is not None:
+            msg["reasoning_content"] = reasoning_content
+        return msg
 
     @staticmethod
     def make_tool_result(result: ToolResult) -> dict:
         return {
             "role": "tool",
             "tool_call_id": result.tool_call_id,
+            "name": result.name,
             "content": result.to_message_content(),
         }
 
