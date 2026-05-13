@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -51,6 +52,7 @@ class TaskManager:
         self.tasks_dir.mkdir(parents=True, exist_ok=True)
         self.tasks: dict[int, Task] = {}
         self.next_id = 1
+        self._lock = asyncio.Lock()
         self._load_existing()
 
     def _load_existing(self):
@@ -68,6 +70,7 @@ class TaskManager:
         task = Task(id=self.next_id, subject=subject, **kwargs)
         self.next_id += 1
         self.tasks[task.id] = task
+        logger.info("Created task %d: %s", task.id, subject)
         if task.parent_id:
             parent = self.tasks.get(task.parent_id)
             if parent and task.id not in parent.blocks:
@@ -106,6 +109,7 @@ class TaskManager:
             task.started_at = datetime.now().isoformat()
         if kwargs.get("status") == "completed":
             self._unlock_dependents(task)
+        logger.info("Updated task %d: %s", task.id, kwargs)
         self._save(task)
         return task
 
@@ -126,6 +130,7 @@ class TaskManager:
         del self.tasks[task_id]
         path = self.tasks_dir / f"task_{task_id}.json"
         path.unlink(missing_ok=True)
+        logger.info("Deleted task %d", task_id)
         return True
 
     def cancel(self, task_id: int, cascade: bool = True) -> Task:
