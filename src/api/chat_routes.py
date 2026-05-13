@@ -108,6 +108,38 @@ async def task_cancel(task_id: int, cascade: bool = True) -> dict:
     return task.to_dict()
 
 
+
+async def background_run(task_type: str, params: dict,
+                         priority: str = "medium") -> dict:
+    """提交后台异步任务，立即返回 task_id，不阻塞对话。
+
+    常用 task_type：fetch_reviews（口碑采集）、export_data（数据导出）
+
+    Args:
+        task_type: 任务类型（需已注册的执行器名称）
+        params: 任务参数
+        priority: 优先级 (high/medium/low)
+    """
+    from src.agent.background import get_background_manager
+    mgr = await get_background_manager()
+    task_id = await mgr.submit(task_type=task_type, params=params, priority=priority)
+    return {"task_id": task_id, "status": "pending", "message": "任务已提交，正在后台执行"}
+
+
+async def check_background(task_id: str) -> dict:
+    """查询后台任务状态和结果。
+
+    Args:
+        task_id: 后台任务ID
+    """
+    from src.agent.background import get_background_manager
+    mgr = await get_background_manager()
+    task = mgr.check(task_id)
+    if task is None:
+        return {"error": f"任务 {task_id} 不存在"}
+    return {"task_id": task.task_id, "status": task.status,
+            "result": task.result, "error": task.error}
+
 def init_tools():
     global _registry
     _registry = ToolRegistry()
@@ -138,6 +170,8 @@ def init_tools():
     _registry.register(task_get)
     _registry.register(task_update)
     _registry.register(task_cancel)
+    _registry.register(background_run)
+    _registry.register(check_background)
 
 
 async def _ensure_tools():
