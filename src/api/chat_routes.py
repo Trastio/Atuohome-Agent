@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from src.api.schemas import ChatRequest, ChatSessionCreate, ChatSessionOut
 from src.agent.types import AgentMessage
+from src.agent.prompts import UNIFIED_SYSTEM_PROMPT
 from src.agent.sse import sse_event
 from src.agent.loop import AgentLoop
 from src.conversation.manager import get_session_manager
@@ -30,28 +31,16 @@ def init_tools():
     from src.tools.decision import elicit_preferences, score_models, explain_decision
     from src.tools.market import get_sales_data, get_review_trends, get_competitive_matrix, export_data, schedule_task, generate_report
 
-    _registry.register(search_cars)
-    _registry.register(get_model_detail)
-    _registry.register(get_model_generations)
-    _registry.register(get_similar_models)
-    _registry.register(get_trims)
-    _registry.register(find_trim)
-    _registry.register(get_config)
-    _registry.register(compare_configs)
-    _registry.register(fetch_reviews)
-    _registry.register(get_review_analysis)
-    _registry.register(search_reviews)
-    _registry.register(search_news)
-    _registry.register(get_dealer_price)
-    _registry.register(elicit_preferences)
-    _registry.register(score_models)
-    _registry.register(explain_decision)
-    _registry.register(get_sales_data)
-    _registry.register(get_review_trends)
-    _registry.register(get_competitive_matrix)
-    _registry.register(export_data)
-    _registry.register(schedule_task)
-    _registry.register(generate_report)
+    for fn in [
+        search_cars, get_model_detail, get_model_generations, get_similar_models,
+        get_trims, find_trim, get_config, compare_configs,
+        fetch_reviews, get_review_analysis, search_reviews,
+        search_news, get_dealer_price,
+        elicit_preferences, score_models, explain_decision,
+        get_sales_data, get_review_trends, get_competitive_matrix, export_data,
+        schedule_task, generate_report,
+    ]:
+        _registry.register(fn)
 
 
 async def _ensure_tools():
@@ -104,7 +93,6 @@ async def chat_send(req: ChatRequest):
     tool_fns = {name: _registry.get_function(name) for name in
                 [td["function"]["name"] for td in tools]}
 
-    from src.agent.prompts import UNIFIED_SYSTEM_PROMPT
     loop = AgentLoop(llm_client=llm, tools=tools, tool_functions=tool_fns,
                      system_prompt=UNIFIED_SYSTEM_PROMPT,
                      messages=messages)

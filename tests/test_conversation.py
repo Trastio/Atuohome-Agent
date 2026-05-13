@@ -103,7 +103,7 @@ class TestSessionManager:
 
     def test_create_session_with_mode(self):
         sid, msgs = self.manager.create_session(mode="compare")
-        assert "对比专家" in msgs[0]["content"]
+        assert "汽车之家智能助手" in msgs[0]["content"]
 
     def test_get_or_create_preference(self):
         pref = self.manager.get_preference("user_x")
