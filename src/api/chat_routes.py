@@ -20,6 +20,94 @@ _registry_lock = asyncio.Lock()
 _session_mgr = get_session_manager()
 
 
+async def create_task(subject: str, priority: str = "medium",
+                      parent_id: int | None = None,
+                      blocked_by: list[int] | None = None,
+                      timeout: int | None = None) -> dict:
+    """创建跟踪任务，用于跨会话的复杂工作管理。
+
+    当用户的需求复杂，需要多步骤执行时，可以创建任务来跟踪进度。
+    可创建子任务分解工作，设置依赖关系控制执行顺序。
+
+    Args:
+        subject: 任务描述
+        priority: 优先级 (high/medium/low)
+        parent_id: 父任务ID，用于子任务分解
+        blocked_by: 依赖的任务ID列表
+        timeout: 超时时间（秒）
+    """
+    from src.agent.task_manager import get_task_manager
+    mgr = await get_task_manager()
+    task = mgr.create(subject=subject, priority=priority,
+                      parent_id=parent_id, blocked_by=blocked_by or [],
+                      timeout=timeout)
+    return task.to_dict()
+
+
+async def task_list() -> dict:
+    """列出所有任务，按优先级排序。
+
+    返回所有任务及其状态，帮助了解整体进度。
+    """
+    from src.agent.task_manager import get_task_manager
+    mgr = await get_task_manager()
+    tasks = mgr.list_tasks()
+    return {"tasks": [t.to_dict() for t in tasks]}
+
+
+async def task_get(task_id: int) -> dict:
+    """获取任务详情。
+
+    Args:
+        task_id: 任务ID
+    """
+    from src.agent.task_manager import get_task_manager
+    mgr = await get_task_manager()
+    task = mgr.get(task_id)
+    if task is None:
+        return {"error": f"任务 {task_id} 不存在"}
+    return task.to_dict()
+
+
+async def task_update(task_id: int, status: str | None = None,
+                      failed_reason: str | None = None,
+                      skipped_reason: str | None = None) -> dict:
+    """更新任务状态。
+
+    可用于标记任务开始、完成、失败、跳过等状态。
+
+    Args:
+        task_id: 任务ID
+        status: 新状态 (in_progress/completed/failed/skipped)
+        failed_reason: 失败原因（status=failed时填写）
+        skipped_reason: 跳过原因（status=skipped时填写）
+    """
+    from src.agent.task_manager import get_task_manager
+    mgr = await get_task_manager()
+    kwargs = {}
+    if status:
+        kwargs["status"] = status
+    if failed_reason:
+        kwargs["failed_reason"] = failed_reason
+    if skipped_reason:
+        kwargs["skipped_reason"] = skipped_reason
+    task = mgr.update(task_id, **kwargs)
+    return task.to_dict()
+
+
+async def task_cancel(task_id: int, cascade: bool = True) -> dict:
+    """取消任务，默认级联取消所有子任务。
+
+    Args:
+        task_id: 任务ID
+        cascade: 是否级联取消子任务
+    """
+    from src.agent.task_manager import get_task_manager
+    mgr = await get_task_manager()
+    task = mgr.cancel(task_id, cascade=cascade)
+    return task.to_dict()
+
+
 def init_tools():
     global _registry
     _registry = ToolRegistry()
@@ -44,6 +132,12 @@ def init_tools():
 
     _registry.register(load_skill)
     _registry.register(compact_conversation)
+
+    _registry.register(create_task)
+    _registry.register(task_list)
+    _registry.register(task_get)
+    _registry.register(task_update)
+    _registry.register(task_cancel)
 
 
 async def _ensure_tools():
