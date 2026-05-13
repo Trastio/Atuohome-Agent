@@ -43,6 +43,7 @@ def init_tools():
         _registry.register(fn)
 
     _registry.register(load_skill)
+    _registry.register(compact_conversation)
 
 
 async def _ensure_tools():
@@ -93,6 +94,15 @@ async def load_skill(skill_name: str) -> dict:
     loader = get_skill_loader()
     content = loader.get_content(skill_name)
     return {"skill": skill_name, "content": content}
+
+
+async def compact_conversation() -> dict:
+    """手动触发对话压缩，当对话过长影响理解时使用。
+
+    压缩会保存完整对话记录，然后保留近期关键消息。
+    当你发现对话太长导致你遗漏信息时，可以主动调用此工具。
+    """
+    return {"status": "handled_by_loop", "message": "压缩由AgentLoop内部处理"}
 
 
 @router.post("/chat/send")

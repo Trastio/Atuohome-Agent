@@ -29,7 +29,7 @@ class TestMainAgentMicroCompact:
         strategy = MainAgentCompression(micro_keep_recent=5, micro_min_length=500)
         result = strategy.micro_compact(msgs)
         tool_msgs = [m for m in result if m.get("role") == "tool"]
-        full_count = sum(1 for m in tool_msgs if "[compacted]" not in m.get("content", ""))
+        full_count = sum(1 for m in tool_msgs if "now compacted" not in m.get("content", ""))
         assert full_count <= 5
 
     def test_preserves_system_and_recent(self):
@@ -44,7 +44,7 @@ class TestMainAgentMicroCompact:
         strategy = MainAgentCompression(micro_min_length=500)
         result = strategy.micro_compact(msgs)
         tool_msgs = [m for m in result if m.get("role") == "tool"]
-        assert all("[compacted]" not in m.get("content", "") for m in tool_msgs)
+        assert all("now compacted" not in m.get("content", "") for m in tool_msgs)
 
     def test_does_not_mutate_original(self):
         msgs = _make_messages(n_tools=5, tool_result_size=600)
@@ -69,7 +69,7 @@ class TestSubagentMicroCompact:
         strategy = SubagentCompression(micro_keep_recent=2, micro_min_length=300)
         result = strategy.micro_compact(msgs)
         tool_msgs = [m for m in result if m.get("role") == "tool"]
-        full_count = sum(1 for m in tool_msgs if "[compacted]" not in m.get("content", ""))
+        full_count = sum(1 for m in tool_msgs if "[Previous result:" not in m.get("content", ""))
         assert full_count <= 2
 
 

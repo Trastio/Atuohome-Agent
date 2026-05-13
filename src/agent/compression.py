@@ -51,7 +51,7 @@ class MainAgentCompression(CompressionStrategy):
                 name = m.get("name", "tool")
                 n = len(m["content"])
                 result[idx]["content"] = (
-                    f"[compacted] Previous: {name} executed, result was {n} chars"
+                    f"[Previous: {name} executed, result was {n} chars, now compacted]"
                 )
         return result
 
@@ -112,7 +112,7 @@ class SubagentCompression(CompressionStrategy):
             if idx not in recent_ids and len(m.get("content", "")) > self.micro_min_length:
                 result[idx] = copy.deepcopy(m)
                 name = m.get("name", "tool")
-                result[idx]["content"] = f"[compacted] Previous result: {name}"
+                result[idx]["content"] = f"[Previous result: {name}]"
         return result
 
     def should_auto_compact(self, messages: list[dict]) -> bool:
@@ -135,6 +135,14 @@ class SubagentCompression(CompressionStrategy):
 
 
 def _fix_message_pairs(messages: list[dict]) -> list[dict]:
+    messages = list(messages)
+    # Collect tool_call_ids present as tool results
+    result_tool_ids = set()
+    for m in messages:
+        if m.get("role") == "tool":
+            result_tool_ids.add(m.get("tool_call_id"))
+
+    # Remove orphan tool results (no matching assistant tool_call)
     orphan_ids = set()
     for m in messages:
         if m.get("role") == "tool":
@@ -145,10 +153,24 @@ def _fix_message_pairs(messages: list[dict]) -> list[dict]:
                 orphan_ids.discard(tc.get("id"))
     if orphan_ids:
         messages = [
-            m
-            for m in messages
+            m for m in messages
             if not (m.get("role") == "tool" and m.get("tool_call_id") in orphan_ids)
         ]
+
+    # Remove orphan assistant messages (tool_calls whose results were all truncated)
+    result_tool_ids = set()
+    for m in messages:
+        if m.get("role") == "tool":
+            result_tool_ids.add(m.get("tool_call_id"))
+    messages = [
+        m for m in messages
+        if not (
+            m.get("role") == "assistant"
+            and m.get("tool_calls")
+            and all(tc.get("id") not in result_tool_ids for tc in m["tool_calls"])
+        )
+    ]
+
     return messages
 
 
