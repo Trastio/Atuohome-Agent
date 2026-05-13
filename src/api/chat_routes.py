@@ -140,6 +140,28 @@ async def check_background(task_id: str) -> dict:
     return {"task_id": task.task_id, "status": task.status,
             "result": task.result, "error": task.error}
 
+async def spawn_subagent(task: str, focus: str = "") -> dict:
+    """创建子 Agent 执行复杂任务，返回摘要。
+
+    子 Agent 在独立上下文中运行，适用于复杂调研、多步骤分析。
+    内置 todo 规划和 nag 提醒，完成后仅返回摘要。
+
+    Args:
+        task: 任务描述
+        focus: 关注点（可选）
+    """
+    from src.agent.subagent import SubagentRunner
+    llm = await _get_llm_client()
+    runner = SubagentRunner(
+        llm_client=llm,
+        tool_registry=_registry,
+        task=task,
+        focus=focus,
+    )
+    summary = await runner.run()
+    return {"summary": summary}
+
+
 def init_tools():
     global _registry
     _registry = ToolRegistry()
@@ -172,6 +194,7 @@ def init_tools():
     _registry.register(task_cancel)
     _registry.register(background_run)
     _registry.register(check_background)
+    _registry.register(spawn_subagent)
 
     _register_default_executors()
 
