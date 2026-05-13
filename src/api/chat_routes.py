@@ -42,6 +42,8 @@ def init_tools():
     ]:
         _registry.register(fn)
 
+    _registry.register(load_skill)
+
 
 async def _ensure_tools():
     global _registry
@@ -73,6 +75,24 @@ async def close_llm_client():
     if _llm_client:
         await _llm_client.close()
         _llm_client = None
+
+
+async def load_skill(skill_name: str) -> dict:
+    """加载专业知识模块，增强分析能力。
+
+    可用技能模块，当需要专业解读时可能有用：
+    - automotive: 汽车技术知识（电池续航、性能参数、配置分析）
+    - market: 市场分析方法（竞品框架、销量解读）
+    - config: 配置对比方法（对比维度、差异识别）
+    - decision: 购车决策框架（评分标准、推荐逻辑）
+
+    Args:
+        skill_name: 技能名称
+    """
+    from src.agent.skills import get_skill_loader
+    loader = get_skill_loader()
+    content = loader.get_content(skill_name)
+    return {"skill": skill_name, "content": content}
 
 
 @router.post("/chat/send")
