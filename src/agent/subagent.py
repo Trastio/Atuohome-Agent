@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-from typing import Literal, Optional
+from dataclasses import dataclass
+from typing import Literal
 
-from src.agent.compression import SubagentCompression
+from src.agent.compression import SubagentCompression, compress_messages
 from src.agent.loop import AgentLoop
 from src.agent.types import AgentMessage
 
 logger = logging.getLogger(__name__)
+
+_STATUS_MARKERS = {"pending": " ", "in_progress": ">", "completed": "x"}
 
 
 @dataclass
@@ -52,8 +54,7 @@ class TodoManager:
         total = len(self.todos)
         lines = [f"Todo [{completed}/{total}]"]
         for t in self.todos:
-            marker = {"pending": " ", "in_progress": ">", "completed": "x"}[t.status]
-            lines.append(f"  [{marker}] #{t.id}: {t.text}")
+            lines.append(f"  [{_STATUS_MARKERS[t.status]}] #{t.id}: {t.text}")
         return "\n".join(lines)
 
 
@@ -66,9 +67,31 @@ class SubagentRunner:
         self.todo_mgr = TodoManager()
         self.compression = SubagentCompression()
         self.messages: list[dict] = []
-        self.rounds_since_todo = 0
         self._llm = llm_client
         self._tool_registry = tool_registry
+
+    def _make_todo_tool_fn(self):
+        async def todo(items: list[str]) -> dict:
+            """更新任务清单，规划和跟踪工作步骤。
+
+            每次调用会替换整个清单。保持已完成的项目标注为 completed。
+            同一时间只有一个项目可以是 in_progress。
+
+            Args:
+                items: 任务列表，每项为一个步骤描述
+            """
+            self.todo_mgr.update(items)
+            return {"rendered": self.todo_mgr.render()}
+        return todo
+
+    def _compress_with_todo(self):
+        if self.compression.should_auto_compact(self.messages):
+            snapshot = self.todo_mgr.render()
+            self.messages.append(
+                AgentMessage.make_user(f"<todo_snapshot>\n{snapshot}\n</todo_snapshot>")
+            )
+            self.messages = self.compression.auto_compact(self.messages)
+            self.todo_mgr.rounds_since_todo = 0
 
     async def run(self) -> str:
         system_msg = f"你是一个执行特定任务的助手。\n\n任务：{self.task}"
@@ -83,6 +106,29 @@ class SubagentRunner:
         tool_fns = {name: self._tool_registry.get_function(name)
                     for name in [td["function"]["name"] for td in tools]}
 
+        # Add subagent-scoped todo tool
+        todo_fn = self._make_todo_tool_fn()
+        todo_fn.__name__ = "todo"
+        tool_fns["todo"] = todo_fn
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": "todo",
+                "description": "更新任务清单，规划和跟踪工作步骤。每次调用替换整个清单。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "任务步骤列表"
+                        }
+                    },
+                    "required": ["items"]
+                }
+            }
+        })
+
         loop = AgentLoop(
             llm_client=self._llm,
             tools=tools,
@@ -92,23 +138,26 @@ class SubagentRunner:
         )
 
         for iteration in range(self.max_iterations):
-            self.rounds_since_todo += 1
+            self.todo_mgr.rounds_since_todo += 1
 
-            if self.rounds_since_todo >= 3:
+            if self.todo_mgr.rounds_since_todo >= 3:
                 reminder = (
-                    f"<reminder>Update your todos. You are working on: {self.task}</reminder>"
+                    f"<reminder>Update your todos. "
+                    f"You are working on: {self.task}</reminder>"
                 )
                 self.messages.append(AgentMessage.make_user(reminder))
-                self.rounds_since_todo = 0
+                self.todo_mgr.rounds_since_todo = 0
+
+            self._compress_with_todo()
 
             result = await loop.run()
             if result.get("content") and not any(
-                m.get("tool_calls") for m in loop.messages[-3:]
+                m.get("tool_calls") for m in self.messages[-3:]
             ):
                 return result["content"]
 
         last_assistant = ""
-        for m in reversed(loop.messages):
+        for m in reversed(self.messages):
             if m.get("role") == "assistant" and m.get("content"):
                 last_assistant = m["content"]
                 break
