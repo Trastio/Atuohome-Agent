@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-import time
+import os
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +11,11 @@ from typing import Optional, Literal
 logger = logging.getLogger(__name__)
 
 _PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+_MUTABLE_FIELDS = frozenset({
+    "status", "priority", "parent_id", "blocked_by", "blocks",
+    "timeout", "failed_reason", "skipped_reason", "retry_count",
+    "max_retries", "user_id", "started_at",
+})
 
 
 @dataclass
@@ -63,18 +68,20 @@ class TaskManager:
         task = Task(id=self.next_id, subject=subject, **kwargs)
         self.next_id += 1
         self.tasks[task.id] = task
-        # Maintain reverse link: parent.blocks includes child
         if task.parent_id:
             parent = self.tasks.get(task.parent_id)
             if parent and task.id not in parent.blocks:
                 parent.blocks.append(task.id)
                 self._save(parent)
-        # Maintain reverse link: blocker.blocks includes blocked task
+            elif not parent:
+                logger.warning("parent_id %d not found for task %d", task.parent_id, task.id)
         for blocker_id in task.blocked_by:
             blocker = self.tasks.get(blocker_id)
             if blocker and task.id not in blocker.blocks:
                 blocker.blocks.append(task.id)
                 self._save(blocker)
+            elif not blocker:
+                logger.warning("blocker_id %d not found for task %d", blocker_id, task.id)
         self._save(task)
         return task
 
@@ -92,7 +99,7 @@ class TaskManager:
         if "blocked_by" in kwargs:
             self._sync_blocked_by(task, kwargs["blocked_by"])
         for k, v in kwargs.items():
-            if hasattr(task, k):
+            if k in _MUTABLE_FIELDS:
                 setattr(task, k, v)
         task.updated_at = datetime.now().isoformat()
         if kwargs.get("status") == "in_progress" and not task.started_at:
@@ -122,12 +129,19 @@ class TaskManager:
         return True
 
     def cancel(self, task_id: int, cascade: bool = True) -> Task:
+        visited: set[int] = set()
+        return self._cancel(task_id, cascade, visited)
+
+    def _cancel(self, task_id: int, cascade: bool, visited: set[int]) -> Task:
+        if task_id in visited:
+            return self.tasks[task_id]
+        visited.add(task_id)
         task = self.update(task_id, status="cancelled")
         if cascade:
             for child_id in task.blocks:
                 child = self.tasks.get(child_id)
                 if child and child.status not in ("completed", "cancelled"):
-                    self.cancel(child_id, cascade=True)
+                    self._cancel(child_id, cascade=True, visited=visited)
         return task
 
     def check_timeouts(self) -> list[Task]:
@@ -163,7 +177,9 @@ class TaskManager:
 
     def _save(self, task: Task):
         path = self.tasks_dir / f"task_{task.id}.json"
-        path.write_text(json.dumps(task.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_path = path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(task.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_path, path)
 
 
 _task_manager: TaskManager | None = None

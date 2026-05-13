@@ -102,7 +102,6 @@ class TestTaskCRUD:
         t1 = mgr.create(subject="blocker")
         t2 = mgr.create(subject="blocked", blocked_by=[t1.id])
         mgr.delete(t2.id)
-        assert t1.id not in [t for t in mgr.tasks.values() if t.id == t1.id][0].blocks or True
         blocker = mgr.get(t1.id)
         assert t2.id not in blocker.blocks
 
