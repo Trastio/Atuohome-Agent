@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
-from src.agent.compression import SubagentCompression, compress_messages
+from src.agent.compression import SubagentCompression
 from src.agent.loop import AgentLoop
 from src.agent.types import AgentMessage
 
