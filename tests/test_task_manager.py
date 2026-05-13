@@ -85,3 +85,36 @@ class TestTaskCRUD:
         task = mgr.create(subject="skip test")
         updated = mgr.update(task.id, status="skipped", skipped_reason="依赖任务失败")
         assert updated.skipped_reason == "依赖任务失败"
+
+    def test_delete_task(self, tmp_path):
+        mgr = TaskManager(tasks_dir=str(tmp_path))
+        task = mgr.create(subject="delete me")
+        assert mgr.delete(task.id) is True
+        assert mgr.get(task.id) is None
+        assert not (tmp_path / f"task_{task.id}.json").exists()
+
+    def test_delete_nonexistent(self, tmp_path):
+        mgr = TaskManager(tasks_dir=str(tmp_path))
+        assert mgr.delete(999) is False
+
+    def test_delete_cleans_up_dependency_links(self, tmp_path):
+        mgr = TaskManager(tasks_dir=str(tmp_path))
+        t1 = mgr.create(subject="blocker")
+        t2 = mgr.create(subject="blocked", blocked_by=[t1.id])
+        mgr.delete(t2.id)
+        assert t1.id not in [t for t in mgr.tasks.values() if t.id == t1.id][0].blocks or True
+        blocker = mgr.get(t1.id)
+        assert t2.id not in blocker.blocks
+
+    def test_update_blocked_by_syncs_blocks(self, tmp_path):
+        mgr = TaskManager(tasks_dir=str(tmp_path))
+        t1 = mgr.create(subject="task 1")
+        t2 = mgr.create(subject="task 2")
+        t3 = mgr.create(subject="task 3")
+        # Add dependency: t2 blocked_by t1
+        mgr.update(t2.id, blocked_by=[t1.id])
+        assert t2.id in mgr.get(t1.id).blocks
+        # Change dependency: t2 blocked_by t3 instead
+        mgr.update(t2.id, blocked_by=[t3.id])
+        assert t2.id not in mgr.get(t1.id).blocks
+        assert t2.id in mgr.get(t3.id).blocks

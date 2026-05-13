@@ -89,6 +89,8 @@ class TaskManager:
         task = self.tasks.get(task_id)
         if task is None:
             raise ValueError(f"Task {task_id} not found")
+        if "blocked_by" in kwargs:
+            self._sync_blocked_by(task, kwargs["blocked_by"])
         for k, v in kwargs.items():
             if hasattr(task, k):
                 setattr(task, k, v)
@@ -99,6 +101,25 @@ class TaskManager:
             self._unlock_dependents(task)
         self._save(task)
         return task
+
+    def delete(self, task_id: int) -> bool:
+        task = self.tasks.get(task_id)
+        if task is None:
+            return False
+        for blocker_id in task.blocked_by:
+            blocker = self.tasks.get(blocker_id)
+            if blocker and task.id in blocker.blocks:
+                blocker.blocks.remove(task.id)
+                self._save(blocker)
+        for child_id in task.blocks:
+            child = self.tasks.get(child_id)
+            if child and task.id in child.blocked_by:
+                child.blocked_by.remove(task.id)
+                self._save(child)
+        del self.tasks[task_id]
+        path = self.tasks_dir / f"task_{task_id}.json"
+        path.unlink(missing_ok=True)
+        return True
 
     def cancel(self, task_id: int, cascade: bool = True) -> Task:
         task = self.update(task_id, status="cancelled")
@@ -125,6 +146,20 @@ class TaskManager:
             if dependent and completed_task.id in dependent.blocked_by:
                 dependent.blocked_by.remove(completed_task.id)
                 self._save(dependent)
+
+    def _sync_blocked_by(self, task: Task, new_blocked_by: list[int]):
+        old_set = set(task.blocked_by)
+        new_set = set(new_blocked_by)
+        for removed_id in old_set - new_set:
+            blocker = self.tasks.get(removed_id)
+            if blocker and task.id in blocker.blocks:
+                blocker.blocks.remove(task.id)
+                self._save(blocker)
+        for added_id in new_set - old_set:
+            blocker = self.tasks.get(added_id)
+            if blocker and task.id not in blocker.blocks:
+                blocker.blocks.append(task.id)
+                self._save(blocker)
 
     def _save(self, task: Task):
         path = self.tasks_dir / f"task_{task.id}.json"
