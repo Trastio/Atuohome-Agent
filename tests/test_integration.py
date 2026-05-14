@@ -36,11 +36,12 @@ class TestHealthAndSessions:
 
 
 class TestTasks:
-    def test_submit_and_query_task(self, client):
-        resp = client.post("/tasks/submit", json={"task_type": "fetch_reviews", "params": {"series_id": "56321"}})
+    def test_chat_send_returns_session(self, client):
+        resp = client.post("/chat/send", json={"message": "你好"})
         assert resp.status_code == 200
-        task_id = resp.json()["task_id"]
 
-        resp2 = client.get(f"/tasks/{task_id}")
+    def test_chat_send_with_session(self, client):
+        resp = client.post("/chat/sessions", json={"mode": "chat"})
+        session_id = resp.json()["session_id"]
+        resp2 = client.post("/chat/send", json={"message": "比亚迪元UP", "session_id": session_id})
         assert resp2.status_code == 200
-        assert resp2.json()["status"] == "pending"

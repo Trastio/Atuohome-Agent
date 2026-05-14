@@ -101,8 +101,8 @@ class TestSessionManager:
         restored = self.manager.resume_session(sid)
         assert len(restored) == 3
 
-    def test_create_session_with_mode(self):
-        sid, msgs = self.manager.create_session(mode="compare")
+    def test_create_session_ignores_mode(self):
+        sid, msgs = self.manager.create_session()
         assert "汽车之家智能助手" in msgs[0]["content"]
 
     def test_get_or_create_preference(self):

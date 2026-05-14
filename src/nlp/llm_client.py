@@ -1,35 +1,119 @@
+"""多提供商 LLM 客户端
+
+支持：
+- 主提供商 + 降级提供商自动切换
+- 推理模型适配（reasoning_content 回传）
+- 请求缓存（TTL 内存缓存，减少重复调用）
+- 模型能力自动检测
+"""
 import json
-import re
 import os
+import time
 import logging
 import httpx
 import asyncio
+from typing import Optional, AsyncGenerator
 
 logger = logging.getLogger(__name__)
+_LLM_CACHE: dict[str, tuple[float, dict]] = {}
+CACHE_TTL = 300  # 5 分钟 TTL
 
-SYSTEM_PROMPT = """你是一位汽车产品分析师。请分析以下车主口碑文本，从中提取买点（优点）和槽点（缺点）标签。
 
-规则：
-1. 标签不超过8个字，使用汽车行业通用表述（如"用电成本低""高速隔音差"）
-2. 只提取有明确评价倾向的内容，忽略纯客观事实描述
-3. 每个标签附带 0-1 之间的置信度和原始句子片段
-4. 输出严格JSON格式，不要包含任何其他文字
+def _cache_key(messages: list, tools: list | None, max_tokens: int) -> str:
+    """构建确定性缓存 key"""
+    content = json.dumps(messages[-1] if messages else {}, ensure_ascii=False, sort_keys=True)
+    return f"{hash(content)}:{max_tokens}:{bool(tools)}"
 
-示例输出：
-{"pros":[{"tag":"用电成本极低","confidence":0.95,"source":"电费才花了三百多块钱"}],"cons":[{"tag":"高速隔音差","confidence":0.90,"source":"胎噪和风噪就比较明显"}]}"""
+
+# Reasoning model name patterns — these models typically reject temperature param
+_REASONING_MODEL_PATTERNS = ["reasoning", "thinking", "deepseek-v4", "deepseek-r1", "deepseek-reasoner", "o1", "o3"]
+
+
+def _model_supports_temperature(model: str) -> bool:
+    model_lower = model.lower()
+    for pattern in _REASONING_MODEL_PATTERNS:
+        if pattern in model_lower:
+            return False
+    return True
+
+
+def _model_supports_reasoning(model: str) -> bool:
+    model_lower = model.lower()
+    for pattern in ["reasoning", "thinking", "deepseek-v4", "deepseek-r1", "o1", "o3"]:
+        if pattern in model_lower:
+            return True
+    return False
+
+
+class LLMProviderConfig:
+    """单个 LLM 提供商的配置"""
+    def __init__(self, base_url: str, api_key: str, model: str):
+        self.base_url = base_url
+        self.api_key = api_key
+        self.model = model
+        self._supports_temperature: bool | None = None
+        self._supports_reasoning: bool | None = None
+
+    @property
+    def supports_temperature(self) -> bool:
+        if self._supports_temperature is None:
+            self._supports_temperature = _model_supports_temperature(self.model)
+        return self._supports_temperature
+
+    @property
+    def supports_reasoning(self) -> bool:
+        if self._supports_reasoning is None:
+            self._supports_reasoning = _model_supports_reasoning(self.model)
+        return self._supports_reasoning
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.base_url and self.api_key and self.model)
+
+    @classmethod
+    def from_env(cls, prefix: str = "") -> "LLMProviderConfig":
+        if prefix:
+            return cls(
+                base_url=os.environ.get(f"{prefix}LLM_BASE_URL", ""),
+                api_key=os.environ.get(f"{prefix}LLM_API_KEY", "") or os.environ.get(f"{prefix}DASHSCOPE_API_KEY", ""),
+                model=os.environ.get(f"{prefix}LLM_MODEL", ""),
+            )
+        return cls(
+            base_url=os.environ.get("LLM_BASE_URL", ""),
+            api_key=os.environ.get("LLM_API_KEY", "") or os.environ.get("DASHSCOPE_API_KEY", ""),
+            model=os.environ.get("LLM_MODEL", "deepseek-chat"),
+        )
 
 
 class BaseLLMClient:
-    """Shared OpenAI-compatible LLM client — handles HTTP, rate-limiting, streaming."""
+    """多提供商 LLM 客户端。
 
-    def __init__(self, base_url: str = "", api_key: str = "", model: str = "qwen-max"):
-        self.base_url = base_url or os.environ.get(
-            "LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-        self.api_key = api_key or os.environ.get("DASHSCOPE_API_KEY", "")
-        self.model = model or os.environ.get("LLM_MODEL", "qwen-max")
-        if not self.api_key:
-            logger.warning("DASHSCOPE_API_KEY 未设置，LLM 调用将失败。请设置环境变量后重启。")
+    对应 OpenClaw 的 provider auto-detection + fallback 模式：
+    - 主提供商（env 配置）优先
+    - 降级提供商（FALLBACK_LLM_*）自动切换
+    - 预留更多 provider 的扩展点
+    """
+
+    def __init__(self):
+        self._primary = LLMProviderConfig.from_env()
+        self._fallback = LLMProviderConfig.from_env("FALLBACK_")
         self._http_client: httpx.AsyncClient | None = None
+
+        if not self._primary.api_key:
+            logger.warning("DASHSCOPE_API_KEY/LLM_API_KEY 未设置，LLM 调用将失败")
+        else:
+            logger.info(f"LLM init: model={self._primary.model}, "
+                        f"base_url={self._primary.base_url}, "
+                        f"api_key_prefix={self._primary.api_key[:10]}... len={len(self._primary.api_key)}")
+
+    def _get_providers(self) -> list[LLMProviderConfig]:
+        """获取可用提供商列表（OpenClaw resolveCandidates 模式）"""
+        providers = []
+        if self._primary.is_configured:
+            providers.append(self._primary)
+        if self._fallback.is_configured:
+            providers.append(self._fallback)
+        return providers if providers else [self._primary]
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._http_client is None:
@@ -41,118 +125,189 @@ class BaseLLMClient:
             await self._http_client.aclose()
             self._http_client = None
 
-    def _headers(self) -> dict:
+    def _headers(self, provider: LLMProviderConfig) -> dict:
         return {
-            "Authorization": f"Bearer {self.api_key}",
+            "Authorization": f"Bearer {provider.api_key}",
             "Content-Type": "application/json",
         }
 
-    async def chat_nonstream(self, messages: list, tools: list | None = None,
-                              max_tokens: int = 2048, temperature: float = 0,
-                              max_retries: int = 3) -> dict:
+    async def _try_chat(self, provider: LLMProviderConfig, messages: list,
+                        tools: list | None, max_tokens: int, temperature: float,
+                        stream: bool) -> dict | AsyncGenerator:
+        """对单个 provider 尝试调用（带重试）"""
+        cleaned = []
+        for m in messages:
+            if provider.supports_reasoning:
+                m_copy = dict(m)
+                if m_copy.get("role") == "assistant" and "reasoning_content" not in m_copy:
+                    m_copy["reasoning_content"] = ""
+                cleaned.append(m_copy)
+            else:
+                m_copy = {k: v for k, v in m.items() if k != "reasoning_content"}
+                cleaned.append(m_copy)
+
+        validated = []
+        i = 0
+        while i < len(cleaned):
+            m = cleaned[i]
+            if m.get("role") == "assistant" and m.get("tool_calls"):
+                validated.append(m)
+                tc_ids = {tc.get("id") for tc in m.get("tool_calls", [])}
+                i += 1
+                provided_ids = set()
+                while i < len(cleaned) and cleaned[i].get("role") == "tool":
+                    validated.append(cleaned[i])
+                    provided_ids.add(cleaned[i].get("tool_call_id"))
+                    i += 1
+                for tid in tc_ids - provided_ids:
+                    validated.append({
+                        "role": "tool",
+                        "tool_call_id": tid,
+                        "content": json.dumps({"error": "工具结果缺失"}, ensure_ascii=False),
+                    })
+            elif m.get("role") == "tool":
+                has_parent = any(
+                    v.get("role") == "assistant" and v.get("tool_calls")
+                    and m.get("tool_call_id") in {tc.get("id") for tc in v.get("tool_calls", [])}
+                    for v in validated
+                )
+                if has_parent:
+                    validated.append(m)
+                i += 1
+            else:
+                validated.append(m)
+                i += 1
+        cleaned = validated
         body = {
-            "model": self.model, "messages": messages,
-            "max_tokens": max_tokens, "temperature": temperature,
+            "model": provider.model, "messages": cleaned,
+            "max_tokens": max_tokens,
         }
+        if provider.supports_temperature:
+            body["temperature"] = temperature
+        if stream:
+            body["stream"] = True
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
 
         client = await self._get_client()
+        max_retries = 3
+
         for attempt in range(max_retries):
-            resp = await client.post(f"{self.base_url}/chat/completions",
-                                      headers=self._headers(), json=body)
+            resp = await client.post(
+                f"{provider.base_url}/chat/completions",
+                headers=self._headers(provider), json=body,
+            )
+
             if resp.status_code == 429:
                 retry_after = int(resp.headers.get("Retry-After", "5"))
-                logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
+                logger.warning(f"Rate limited ({provider.model} attempt {attempt + 1}), waiting {retry_after}s")
                 await asyncio.sleep(retry_after)
                 if attempt == max_retries - 1:
-                    raise RuntimeError("Rate limited after max retries")
+                    raise RuntimeError(f"Rate limited after {max_retries} retries")
                 continue
-            resp.raise_for_status()
-            return resp.json()
+
+            if resp.status_code >= 400:
+                err_body = ""
+                try:
+                    err_body = (await resp.aread()).decode()[:500]
+                except Exception:
+                    pass
+                logger.error(f"LLM {resp.status_code} ({provider.model}): {err_body}")
+                resp.raise_for_status()
+
+            if not stream:
+                return resp.json()
+            # streaming — caller handles
+            return resp
+
+        raise RuntimeError("Unexpected")
+
+    async def chat_nonstream(self, messages: list, tools: list | None = None,
+                              max_tokens: int = 8192, temperature: float = 0,
+                              max_retries: int = 3) -> dict:
+        # 检查缓存（仅无 tool 调用时）
+        if not tools:
+            ck = _cache_key(messages, tools, max_tokens)
+            if ck in _LLM_CACHE:
+                ts, cached = _LLM_CACHE[ck]
+                if time.time() - ts < CACHE_TTL:
+                    return cached
+
+        providers = self._get_providers()
+        last_error = None
+
+        for provider in providers:
+            try:
+                result = await self._try_chat(provider, messages, tools, max_tokens, temperature, False)
+                if not tools:
+                    _LLM_CACHE[_cache_key(messages, tools, max_tokens)] = (time.time(), result)
+                return result
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Provider {provider.model} failed: {e}")
+                if provider != providers[-1]:
+                    await asyncio.sleep(0.5)
+
+        raise RuntimeError(f"All providers failed. Last error: {last_error}")
 
     async def chat_stream(self, messages: list, tools: list | None = None,
-                           max_tokens: int = 2048, temperature: float = 0,
+                           max_tokens: int = 8192, temperature: float = 0,
                            max_retries: int = 3):
-        """Async generator yielding parsed SSE chunks."""
-        body = {
-            "model": self.model, "messages": messages,
-            "max_tokens": max_tokens, "temperature": temperature, "stream": True,
-        }
-        if tools:
-            body["tools"] = tools
-            body["tool_choice"] = "auto"
+        """Async generator yielding parsed SSE chunks. Provider fallback on failure.
 
-        client = await self._get_client()
-        for attempt in range(max_retries):
-            async with client.stream("POST", f"{self.base_url}/chat/completions",
-                                      headers=self._headers(), json=body) as resp:
-                if resp.status_code == 429:
-                    retry_after = int(resp.headers.get("Retry-After", "5"))
-                    logger.warning(f"Rate limited (attempt {attempt + 1}/{max_retries}), waiting {retry_after}s")
-                    await asyncio.sleep(retry_after)
-                    if attempt < max_retries - 1:
-                        continue
-                    raise RuntimeError("Rate limited after max retries")
-                resp.raise_for_status()
+        Mid-stream disconnect: if the stream breaks after partial output, the next
+        provider is tried (full retry from scratch) — the outer AgentLoop will
+        reconstruct state from the accumulated tool_calls/content chunks.
+        """
+        providers = self._get_providers()
+        last_error = None
+
+        for provider_idx, provider in enumerate(providers):
+            try:
+                resp = await self._try_chat(provider, messages, tools, max_tokens, temperature, True)
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Stream provider {provider.model} failed: {e}")
+                if provider_idx < len(providers) - 1:
+                    await asyncio.sleep(0.5)
+                continue
+
+            try:
+                got_done = False
                 async for line in resp.aiter_lines():
                     if line.startswith("data: "):
                         data = line[6:]
                         if data == "[DONE]":
+                            got_done = True
+                            await resp.aclose()
                             return
                         yield json.loads(data)
+                await resp.aclose()
+                if not got_done:
+                    logger.warning("Stream ended without [DONE] marker, yielding synthetic stop")
+                    yield {"choices": [{"delta": {}, "finish_reason": "stop"}]}
                 return
+            except (httpx.ReadError, httpx.RemoteProtocolError, ConnectionError) as e:
+                last_error = e
+                try:
+                    await resp.aclose()
+                except Exception:
+                    pass
+                logger.warning(f"Stream read error ({provider.model}), "
+                             f"trying next provider ({provider_idx + 1}/{len(providers)})")
+                if provider_idx < len(providers) - 1:
+                    await asyncio.sleep(1.0)
+                    continue
+            except Exception as e:
+                last_error = e
+                try:
+                    await resp.aclose()
+                except Exception:
+                    pass
+                logger.warning(f"Stream read error ({provider.model}): {e}")
+                if provider_idx == len(providers) - 1:
+                    raise
 
+        raise RuntimeError(f"All stream providers failed. Last error: {last_error}")
 
-class LLMClient:
-    """Review analysis client — wraps BaseLLMClient for tag extraction."""
-
-    def __init__(self, base_url: str = "", api_key: str = "", model: str = ""):
-        self._llm = BaseLLMClient(base_url=base_url, api_key=api_key, model=model)
-
-    async def close(self):
-        await self._llm.close()
-
-    def build_prompt(self, best_review: str, worst_review: str) -> str:
-        return f"""最满意：
-{best_review}
-
-最不满意：
-{worst_review}"""
-
-    def parse_response(self, response_text: str) -> dict:
-        text = response_text.strip()
-        code_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', text, re.DOTALL)
-        if code_match:
-            text = code_match.group(1).strip()
-        brace_match = re.search(r'\{.*\}', text, re.DOTALL)
-        if brace_match:
-            text = brace_match.group(0)
-        try:
-            data = json.loads(text)
-            return {"pros": data.get("pros", []), "cons": data.get("cons", [])}
-        except json.JSONDecodeError as e:
-            logger.warning(f"Failed to parse LLM JSON: {e}\nRaw: {text[:200]}")
-            return {"pros": [], "cons": []}
-
-    async def analyze(self, best_review: str, worst_review: str, max_retries: int = 3) -> dict:
-        import httpx
-        user_prompt = self.build_prompt(best_review, worst_review)
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ]
-        for attempt in range(max_retries):
-            try:
-                data = await self._llm.chat_nonstream(messages, max_tokens=1024)
-                content = data["choices"][0]["message"]["content"]
-                return self.parse_response(content)
-            except RuntimeError:
-                if attempt == max_retries - 1:
-                    return {"pros": [], "cons": [], "error": "rate_limited"}
-            except (httpx.HTTPStatusError, httpx.RequestError) as e:
-                logger.warning(f"LLM HTTP error (attempt {attempt + 1}/{max_retries}): {e}")
-                if attempt == max_retries - 1:
-                    return {"pros": [], "cons": [], "error": str(e)}
-                await asyncio.sleep(1)

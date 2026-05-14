@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy.dialects.sqlite import insert
 from src.storage.db import session_scope
 from src.models.orm import Conversation, UserPreference
-from src.agent.prompts import ALL_PROMPTS
+from src.agent.prompts import UNIFIED_SYSTEM_PROMPT
 
 
 @dataclass
@@ -20,14 +20,14 @@ class PreferenceDTO:
 
 logger = logging.getLogger(__name__)
 
-MAX_MESSAGES = 20
+MAX_MESSAGES = 40
 DEFAULT_USER = "default"
 
 
 class SessionManager:
-    def create_session(self, mode: str = "chat", user_id: str = DEFAULT_USER) -> tuple[str, list]:
+    def create_session(self, user_id: str = DEFAULT_USER) -> tuple[str, list]:
         session_id = str(uuid.uuid4())[:8]
-        system_prompt = ALL_PROMPTS.get(mode, ALL_PROMPTS["chat"])
+        system_prompt = UNIFIED_SYSTEM_PROMPT
         pref = self.get_preference(user_id)
         prompt_with_prefs = self._inject_preferences(system_prompt, pref)
         initial_msgs = [{"role": "system", "content": prompt_with_prefs}]
@@ -73,7 +73,9 @@ class SessionManager:
         if "dimension_weights" in kwargs and kwargs["dimension_weights"]:
             weights = kwargs["dimension_weights"]
             total = sum(weights.values())
-            if total > 0 and abs(total - 1.0) > 0.001:
+            if total == 0:
+                return  # 全为零，无法归一化
+            if abs(total - 1.0) > 0.001:
                 kwargs["dimension_weights"] = {k: v / total for k, v in weights.items()}
         with session_scope() as session:
             stmt = insert(UserPreference).values(user_id=user_id, **kwargs)
@@ -114,18 +116,30 @@ class SessionManager:
         system_msgs = [m for m in messages if m["role"] == "system"]
         non_system = messages[len(system_msgs):]
         keep_count = MAX_MESSAGES - len(system_msgs)
-        # Take the last keep_count messages, then walk forward to ensure
-        # we don't start mid-tool-chain (tool result without its call).
         idx = max(0, len(non_system) - keep_count)
         while idx > 0 and non_system[idx]["role"] == "tool":
             idx -= 1
+        if idx > 0 and non_system[idx - 1].get("role") == "assistant" and non_system[idx - 1].get("tool_calls"):
+            idx -= 1
         idx = max(0, idx)
         recent = non_system[idx:]
-        # If still too many, trim from the front but never split a pair
         if len(recent) > keep_count:
             cut = len(recent) - keep_count
             while cut > 0 and recent[cut]["role"] == "tool":
                 cut -= 1
+            if cut > 0 and recent[cut - 1].get("role") == "assistant" and recent[cut - 1].get("tool_calls"):
+                cut -= 1
             cut = max(0, cut)
             recent = recent[cut:]
         return system_msgs + recent
+
+
+# Shared singleton — used by chat routes and periodic cleanup
+_session_manager: SessionManager | None = None
+
+
+def get_session_manager() -> SessionManager:
+    global _session_manager
+    if _session_manager is None:
+        _session_manager = SessionManager()
+    return _session_manager

@@ -16,7 +16,7 @@ def validate_params(params: dict, schema: dict) -> tuple[bool, str]:
             expected_type = prop.get("type", "string")
 
             if expected_type == "integer":
-                if not isinstance(value, int):
+                if not isinstance(value, int) or isinstance(value, bool):
                     return False, f"参数 {key} 应为整数，实际为 {type(value).__name__}"
                 if "minimum" in prop and value < prop["minimum"]:
                     return False, f"参数 {key} 最小值为 {prop['minimum']}，实际为 {value}"

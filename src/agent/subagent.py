@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from typing import Literal
 
+from src.agent.background import BackgroundManager
 from src.agent.compression import SubagentCompression
 from src.agent.loop import AgentLoop
 from src.agent.types import AgentMessage
@@ -69,6 +70,12 @@ class SubagentRunner:
         self.messages: list[dict] = []
         self._llm = llm_client
         self._tool_registry = tool_registry
+        self._bg_manager: BackgroundManager | None = None
+
+    def _get_bg_manager(self) -> BackgroundManager:
+        if self._bg_manager is None:
+            self._bg_manager = BackgroundManager(concurrency=2, persist=False)
+        return self._bg_manager
 
     def _make_todo_tool_fn(self):
         async def todo(items: list[str]) -> dict:
@@ -84,13 +91,13 @@ class SubagentRunner:
             return {"rendered": self.todo_mgr.render()}
         return todo
 
-    def _compress_with_todo(self):
+    async def _compress_with_todo(self):
         if self.compression.should_auto_compact(self.messages):
             snapshot = self.todo_mgr.render()
             self.messages.append(
                 AgentMessage.make_user(f"<todo_snapshot>\n{snapshot}\n</todo_snapshot>")
             )
-            self.messages = self.compression.auto_compact(self.messages)
+            self.messages = await self.compression.auto_compact(self.messages)
             self.todo_mgr.rounds_since_todo = 0
 
     async def run(self) -> str:
@@ -137,24 +144,28 @@ class SubagentRunner:
             compression=self.compression,
         )
 
-        for iteration in range(self.max_iterations):
-            self.todo_mgr.rounds_since_todo += 1
+        try:
+            for iteration in range(self.max_iterations):
+                self.todo_mgr.rounds_since_todo += 1
 
-            if self.todo_mgr.rounds_since_todo >= 3:
-                reminder = (
-                    f"<reminder>Update your todos. "
-                    f"You are working on: {self.task}</reminder>"
-                )
-                self.messages.append(AgentMessage.make_user(reminder))
-                self.todo_mgr.rounds_since_todo = 0
+                if self.todo_mgr.rounds_since_todo >= 3:
+                    reminder = (
+                        f"<reminder>Update your todos. "
+                        f"You are working on: {self.task}</reminder>"
+                    )
+                    self.messages.append(AgentMessage.make_user(reminder))
+                    self.todo_mgr.rounds_since_todo = 0
 
-            self._compress_with_todo()
+                await self._compress_with_todo()
 
-            result = await loop.run()
-            if result.get("content") and not any(
-                m.get("tool_calls") for m in self.messages[-3:]
-            ):
-                return result["content"]
+                result = await loop.run()
+                if result.get("content") and not any(
+                    m.get("tool_calls") for m in self.messages[-3:]
+                ):
+                    return result["content"]
+        finally:
+            if self._bg_manager is not None:
+                await self._bg_manager.shutdown()
 
         last_assistant = ""
         for m in reversed(self.messages):

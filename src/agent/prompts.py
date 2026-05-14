@@ -146,12 +146,3 @@ UNIFIED_SYSTEM_PROMPT = """你是汽车之家智能助手，基于汽车之家�
 def get_prompt(mode: str = None) -> str:
     """Return the unified system prompt (mode parameter ignored)."""
     return UNIFIED_SYSTEM_PROMPT
-
-
-ALL_PROMPTS = {
-    "unified": UNIFIED_SYSTEM_PROMPT,
-    "chat": UNIFIED_SYSTEM_PROMPT,
-    "compare": UNIFIED_SYSTEM_PROMPT,
-    "decision": UNIFIED_SYSTEM_PROMPT,
-    "market_analysis": UNIFIED_SYSTEM_PROMPT,
-}

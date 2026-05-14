@@ -66,27 +66,28 @@ class TaskManager:
             except Exception as e:
                 logger.warning("Failed to load task from %s: %s", f, e)
 
-    def create(self, subject: str, **kwargs) -> Task:
-        task = Task(id=self.next_id, subject=subject, **kwargs)
-        self.next_id += 1
-        self.tasks[task.id] = task
-        logger.info("Created task %d: %s", task.id, subject)
-        if task.parent_id:
-            parent = self.tasks.get(task.parent_id)
-            if parent and task.id not in parent.blocks:
-                parent.blocks.append(task.id)
-                self._save(parent)
-            elif not parent:
-                logger.warning("parent_id %d not found for task %d", task.parent_id, task.id)
-        for blocker_id in task.blocked_by:
-            blocker = self.tasks.get(blocker_id)
-            if blocker and task.id not in blocker.blocks:
-                blocker.blocks.append(task.id)
-                self._save(blocker)
-            elif not blocker:
-                logger.warning("blocker_id %d not found for task %d", blocker_id, task.id)
-        self._save(task)
-        return task
+    async def create(self, subject: str, **kwargs) -> Task:
+        async with self._lock:
+            task = Task(id=self.next_id, subject=subject, **kwargs)
+            self.next_id += 1
+            self.tasks[task.id] = task
+            logger.info("Created task %d: %s", task.id, subject)
+            if task.parent_id:
+                parent = self.tasks.get(task.parent_id)
+                if parent and task.id not in parent.blocks:
+                    parent.blocks.append(task.id)
+                    self._save(parent)
+                elif not parent:
+                    logger.warning("parent_id %d not found for task %d", task.parent_id, task.id)
+            for blocker_id in task.blocked_by:
+                blocker = self.tasks.get(blocker_id)
+                if blocker and task.id not in blocker.blocks:
+                    blocker.blocks.append(task.id)
+                    self._save(blocker)
+                elif not blocker:
+                    logger.warning("blocker_id %d not found for task %d", blocker_id, task.id)
+            self._save(task)
+            return task
 
     def get(self, task_id: int) -> Optional[Task]:
         return self.tasks.get(task_id)
@@ -95,7 +96,11 @@ class TaskManager:
         tasks = [t for t in self.tasks.values() if t.user_id == user_id or t.user_id == "default"]
         return sorted(tasks, key=lambda t: _PRIORITY_ORDER.get(t.priority, 1))
 
-    def update(self, task_id: int, **kwargs) -> Task:
+    async def update(self, task_id: int, **kwargs) -> Task:
+        async with self._lock:
+            return self._update_internal(task_id, **kwargs)
+
+    def _update_internal(self, task_id: int, **kwargs) -> Task:
         task = self.tasks.get(task_id)
         if task is None:
             raise ValueError(f"Task {task_id} not found")
@@ -113,40 +118,42 @@ class TaskManager:
         self._save(task)
         return task
 
-    def delete(self, task_id: int) -> bool:
-        task = self.tasks.get(task_id)
-        if task is None:
-            return False
-        for blocker_id in task.blocked_by:
-            blocker = self.tasks.get(blocker_id)
-            if blocker and task.id in blocker.blocks:
-                blocker.blocks.remove(task.id)
-                self._save(blocker)
-        for child_id in task.blocks:
-            child = self.tasks.get(child_id)
-            if child and task.id in child.blocked_by:
-                child.blocked_by.remove(task.id)
-                self._save(child)
-        del self.tasks[task_id]
-        path = self.tasks_dir / f"task_{task_id}.json"
-        path.unlink(missing_ok=True)
-        logger.info("Deleted task %d", task_id)
-        return True
+    async def delete(self, task_id: int) -> bool:
+        async with self._lock:
+            task = self.tasks.get(task_id)
+            if task is None:
+                return False
+            for blocker_id in task.blocked_by:
+                blocker = self.tasks.get(blocker_id)
+                if blocker and task.id in blocker.blocks:
+                    blocker.blocks.remove(task.id)
+                    self._save(blocker)
+            for child_id in task.blocks:
+                child = self.tasks.get(child_id)
+                if child and task.id in child.blocked_by:
+                    child.blocked_by.remove(task.id)
+                    self._save(child)
+            del self.tasks[task_id]
+            path = self.tasks_dir / f"task_{task_id}.json"
+            path.unlink(missing_ok=True)
+            logger.info("Deleted task %d", task_id)
+            return True
 
-    def cancel(self, task_id: int, cascade: bool = True) -> Task:
-        visited: set[int] = set()
-        return self._cancel(task_id, cascade, visited)
+    async def cancel(self, task_id: int, cascade: bool = True) -> Task:
+        async with self._lock:
+            visited: set[int] = set()
+            return self._cancel_internal(task_id, cascade, visited)
 
-    def _cancel(self, task_id: int, cascade: bool, visited: set[int]) -> Task:
+    def _cancel_internal(self, task_id: int, cascade: bool, visited: set[int]) -> Task:
         if task_id in visited:
             return self.tasks[task_id]
         visited.add(task_id)
-        task = self.update(task_id, status="cancelled")
+        task = self._update_internal(task_id, status="cancelled")
         if cascade:
             for child_id in task.blocks:
                 child = self.tasks.get(child_id)
                 if child and child.status not in ("completed", "cancelled"):
-                    self._cancel(child_id, cascade=True, visited=visited)
+                    self._cancel_internal(child_id, cascade=True, visited=visited)
         return task
 
     def check_timeouts(self) -> list[Task]:

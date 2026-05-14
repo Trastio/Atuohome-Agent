@@ -19,6 +19,14 @@ _registry: ToolRegistry | None = None
 _registry_lock = asyncio.Lock()
 _session_mgr = get_session_manager()
 
+# Maps tool names to their component dependency
+_COMPONENT_TOOLS: dict[str, list[str]] = {
+    "skill_loader": ["load_skill"],
+    "task_manager": ["create_task", "task_list", "task_get", "task_update", "task_cancel"],
+    "background_manager": ["background_run", "check_background"],
+    "subagent": ["spawn_subagent"],
+}
+
 
 async def create_task(subject: str, priority: str = "medium",
                       parent_id: int | None = None,
@@ -38,7 +46,7 @@ async def create_task(subject: str, priority: str = "medium",
     """
     from src.agent.task_manager import get_task_manager
     mgr = await get_task_manager()
-    task = mgr.create(subject=subject, priority=priority,
+    task = await mgr.create(subject=subject, priority=priority,
                       parent_id=parent_id, blocked_by=blocked_by or [],
                       timeout=timeout)
     return task.to_dict()
@@ -91,7 +99,7 @@ async def task_update(task_id: int, status: str | None = None,
         kwargs["failed_reason"] = failed_reason
     if skipped_reason:
         kwargs["skipped_reason"] = skipped_reason
-    task = mgr.update(task_id, **kwargs)
+    task = await mgr.update(task_id, **kwargs)
     return task.to_dict()
 
 
@@ -104,7 +112,7 @@ async def task_cancel(task_id: int, cascade: bool = True) -> dict:
     """
     from src.agent.task_manager import get_task_manager
     mgr = await get_task_manager()
-    task = mgr.cancel(task_id, cascade=cascade)
+    task = await mgr.cancel(task_id, cascade=cascade)
     return task.to_dict()
 
 
@@ -160,6 +168,33 @@ async def spawn_subagent(task: str, focus: str = "") -> dict:
     )
     summary = await runner.run()
     return {"summary": summary}
+
+
+async def load_skill(skill_name: str) -> dict:
+    """加载专业知识模块，增强分析能力。
+
+    可用技能模块，当需要专业解读时可能有用：
+    - automotive: 汽车技术知识（电池续航、性能参数、配置分析）
+    - market: 市场分析方法（竞品框架、销量解读）
+    - config: 配置对比方法（对比维度、差异识别）
+    - decision: 购车决策框架（评分标准、推荐逻辑）
+
+    Args:
+        skill_name: 技能名称
+    """
+    from src.agent.skills import get_skill_loader
+    loader = get_skill_loader()
+    content = loader.get_content(skill_name)
+    return {"skill": skill_name, "content": content}
+
+
+async def compact_conversation() -> dict:
+    """手动触发对话压缩，当对话过长影响理解时使用。
+
+    压缩会保存完整对话记录，然后保留近期关键消息。
+    当你发现对话太长导致你遗漏信息时，可以主动调用此工具。
+    """
+    return {"status": "handled_by_loop", "message": "压缩由AgentLoop内部处理"}
 
 
 def init_tools():
@@ -225,7 +260,34 @@ _components_available = {
     "skill_loader": False,
     "task_manager": False,
     "background_manager": False,
+    "subagent": True,  # subagent only needs LLM + tool registry
 }
+
+
+async def _subscribe_bg_to_task_manager():
+    """Wire BackgroundManager events to TaskManager (soft coordination)."""
+    from src.agent.background import get_background_manager
+    from src.agent.task_manager import get_task_manager
+
+    bg_mgr = await get_background_manager()
+    task_mgr = await get_task_manager()
+
+    async def on_bg_event(task_id: str, status: str, result: dict | None):
+        try:
+            task_records = task_mgr.list_tasks()
+            for t in task_records:
+                subject_lower = t.subject.lower()
+                if task_id[:8] in subject_lower or f"background" in subject_lower:
+                    if status == "completed":
+                        await task_mgr.update(t.id, status="completed")
+                    elif status == "failed":
+                        reason = (result or {}).get("error", "后台任务执行失败")
+                        await task_mgr.update(t.id, status="failed", failed_reason=reason)
+                    break
+        except Exception as e:
+            logger.warning("BG→Task callback error: %s", e)
+
+    bg_mgr.subscribe(on_bg_event)
 
 
 async def init_components():
@@ -256,6 +318,45 @@ async def init_components():
     except Exception as e:
         logger.error("BackgroundManager failed (degraded): %s", e)
 
+    if _components_available["task_manager"] and _components_available["background_manager"]:
+        try:
+            await _subscribe_bg_to_task_manager()
+            logger.info("BG↔Task soft coordination established")
+        except Exception as e:
+            logger.warning("BG↔Task coordination failed: %s", e)
+
+
+def _build_dynamic_prompt() -> str:
+    """Build system prompt reflecting currently available components."""
+    prompt = UNIFIED_SYSTEM_PROMPT
+    unavailable_sections = []
+
+    if not _components_available.get("background_manager"):
+        unavailable_sections.append("background_run / check_background")
+    if not _components_available.get("task_manager"):
+        unavailable_sections.append("create_task / task_list / task_get / task_update / task_cancel")
+    if not _components_available.get("skill_loader"):
+        unavailable_sections.append("load_skill")
+
+    if unavailable_sections:
+        note = "\n\n⚠️ **当前不可用功能**：" + "、".join(unavailable_sections) + "。请使用其他可用工具完成用户需求。"
+        prompt += note
+
+    return prompt
+
+
+def _filter_tools_by_availability(tools: list[dict]) -> list[dict]:
+    """Remove tools whose component dependency is unavailable."""
+    unavailable_tools: set[str] = set()
+    for component, tool_names in _COMPONENT_TOOLS.items():
+        if not _components_available.get(component, True):
+            unavailable_tools.update(tool_names)
+
+    if not unavailable_tools:
+        return tools
+
+    return [t for t in tools if t["function"]["name"] not in unavailable_tools]
+
 
 _llm_client: BaseLLMClient | None = None
 _llm_lock = asyncio.Lock()
@@ -279,33 +380,6 @@ async def close_llm_client():
         _llm_client = None
 
 
-async def load_skill(skill_name: str) -> dict:
-    """加载专业知识模块，增强分析能力。
-
-    可用技能模块，当需要专业解读时可能有用：
-    - automotive: 汽车技术知识（电池续航、性能参数、配置分析）
-    - market: 市场分析方法（竞品框架、销量解读）
-    - config: 配置对比方法（对比维度、差异识别）
-    - decision: 购车决策框架（评分标准、推荐逻辑）
-
-    Args:
-        skill_name: 技能名称
-    """
-    from src.agent.skills import get_skill_loader
-    loader = get_skill_loader()
-    content = loader.get_content(skill_name)
-    return {"skill": skill_name, "content": content}
-
-
-async def compact_conversation() -> dict:
-    """手动触发对话压缩，当对话过长影响理解时使用。
-
-    压缩会保存完整对话记录，然后保留近期关键消息。
-    当你发现对话太长导致你遗漏信息时，可以主动调用此工具。
-    """
-    return {"status": "handled_by_loop", "message": "压缩由AgentLoop内部处理"}
-
-
 @router.post("/chat/send")
 async def chat_send(req: ChatRequest):
     await _ensure_tools()
@@ -320,12 +394,17 @@ async def chat_send(req: ChatRequest):
 
     messages.append(AgentMessage.make_user(req.message))
     llm = await _get_llm_client()
-    tools = _registry.get_all_descriptions()
+
+    # Dynamic tools and prompt based on component availability
+    all_tools = _registry.get_all_descriptions()
+    tools = _filter_tools_by_availability(all_tools)
+    system_prompt = _build_dynamic_prompt()
+
     tool_fns = {name: _registry.get_function(name) for name in
                 [td["function"]["name"] for td in tools]}
 
     loop = AgentLoop(llm_client=llm, tools=tools, tool_functions=tool_fns,
-                     system_prompt=UNIFIED_SYSTEM_PROMPT,
+                     system_prompt=system_prompt,
                      messages=messages)
 
     async def event_stream():

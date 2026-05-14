@@ -6,19 +6,15 @@ from src.tools.config import find_trim, _parse_price, compare_configs
 class TestFindTrim:
     @pytest.mark.asyncio
     async def test_find_base_trim(self):
-        with patch("src.tools.config.get_shared_fetcher") as mock_get_fetcher:
-            mock_fetcher = AsyncMock()
-            mock_fetcher.fetch_page.return_value = "<html></html>"
-            mock_get_fetcher.return_value = mock_fetcher
+        with patch("src.tools.config._fetch_markdown", new=AsyncMock(return_value="")) as _, \
+             patch("src.tools.config._fetch_html", new=AsyncMock(return_value="<html></html>")):
             result = await find_trim("56321", "入门款")
             assert result["series_id"] == "56321"
 
     @pytest.mark.asyncio
     async def test_find_top_trim(self):
-        with patch("src.tools.config.get_shared_fetcher") as mock_get_fetcher:
-            mock_fetcher = AsyncMock()
-            mock_fetcher.fetch_page.return_value = "<html></html>"
-            mock_get_fetcher.return_value = mock_fetcher
+        with patch("src.tools.config._fetch_markdown", new=AsyncMock(return_value="")) as _, \
+             patch("src.tools.config._fetch_html", new=AsyncMock(return_value="<html></html>")):
             result = await find_trim("56321", "顶配")
             assert result["match_type"] in ("highest", "fallback")
 
@@ -34,5 +30,7 @@ class TestParsePrice:
 class TestCompareConfigs:
     @pytest.mark.asyncio
     async def test_requires_2_to_4_ids(self):
-        result = await compare_configs(["56321"])
-        assert "error" in result
+        with patch("src.tools.config._fetch_markdown", new=AsyncMock(return_value="")) as _, \
+             patch("src.tools.config._fetch_html", new=AsyncMock(return_value="<html></html>")):
+            result = await compare_configs(["56321"])
+            assert "error" in result

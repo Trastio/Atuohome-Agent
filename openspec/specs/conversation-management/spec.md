@@ -1,13 +1,14 @@
 # conversation-management Specification
 
 ## Purpose
-TBD - created by archiving change agent-architecture. Update Purpose after archive.
+定义多轮对话管理的规范，包括会话生命周期、对话历史持久化、上下文窗口管理、用户偏好记忆。会话数据存储在 SQLite 中，24小时自动过期。
+
 ## Requirements
 ### Requirement: 会话生命周期管理
 
 系统 SHALL 支持创建新会话、恢复已有会话、结束会话。每个会话有唯一 ID，包含对话历史、创建时间、最后活跃时间。
 
-系统 SHALL 在会话创建超过 24 小时无活动后自动标记为过期，不再加载到上下文。
+系统 SHALL 在会话创建超过 24 小时无活动后自动标记为过期，不再加载到上下文。系统 SHALL 每6小时执行一次过期会话清理。
 
 #### Scenario: 创建新会话
 
@@ -33,18 +34,25 @@ TBD - created by archiving change agent-architecture. Update Purpose after archi
 #### Scenario: 对话记录完整恢复
 
 - **WHEN** 用户恢复 3 轮对话的会话
-- **THEN** 系统加载全部 6 条消息（3 user + 3 assistant + 任何 tool 消息），重新组装为 messages 数组
+- **THEN** 系统加载全部消息，重新组装为 messages 数组
 
 ### Requirement: 上下文窗口管理
 
-系统 SHALL 在对话历史过长时（预估 token 数超过模型的 80% 上下文窗口），截断最早的消息，保留最近 N 轮完整对话和系统消息。
+系统 SHALL 在对话历史过长时（总字符数超过 80000），截断最早的消息，保留最近 N 轮完整对话和系统消息。
 
-系统 SHALL 对较旧消息生成摘要，作为上下文前缀保留，确保 Agent 不丢失关键信息。
+系统 SHALL 在截断时保持 assistant + tool_calls 消息对的完整性。当截断位置落在 assistant 消息（含 tool_calls）和其对应的 tool result 消息之间时，系统 SHALL 将截断点前移到该 assistant 消息之前，确保 tool_calls 和 tool results 不会分离。
+
+系统 SHALL 对较旧消息生成摘要（`_maybe_compress` 方法），作为上下文前缀保留，确保 Agent 不丢失关键信息。上下文压缩在每轮循环开始时检查。
 
 #### Scenario: 上下文超限截断
 
-- **WHEN** 会话累积 15+ 轮对话，预估总 token 超过模型窗口的 80%
-- **THEN** 系统保留最近 5 轮完整对话，对前 10 轮生成摘要（"之前用户问了...Agent 回答了..."），将摘要作为系统消息前缀
+- **WHEN** 会话累积多轮对话，总字符数超过 80000
+- **THEN** 系统保留最近几轮完整对话，对较早消息生成摘要，将摘要作为系统消息前缀
+
+#### Scenario: 截断保持工具调用消息对完整
+
+- **WHEN** 截断位置落在一条包含 tool_calls 的 assistant 消息与其对应的 tool result 消息之间
+- **THEN** 系统将截断点前移到该 assistant 消息之前，确保 assistant+tool_calls 和后续的 tool result 消息保持在一起
 
 ### Requirement: 用户偏好记忆
 
@@ -55,11 +63,10 @@ TBD - created by archiving change agent-architecture. Update Purpose after archi
 
 #### Scenario: 自动加载偏好
 
-- **WHEN** 已有偏好的用户（预算15万、偏好纯电SUV、续航优先）发起新会话问"推荐什么车"
-- **THEN** System Prompt 自动注入"用户偏好：预算15万以内、纯电SUV、续航权重最高"，Agent 直接基于偏好筛选推荐
+- **WHEN** 已有偏好的用户发起新会话问"推荐什么车"
+- **THEN** System Prompt 自动注入用户偏好，Agent 直接基于偏好筛选推荐
 
 #### Scenario: 偏好更新
 
 - **WHEN** 用户在对话中说"其实我预算可以到20万"
 - **THEN** 系统更新 UserPreference 中预算上限为 20 万，后续查询按新预算执行
-

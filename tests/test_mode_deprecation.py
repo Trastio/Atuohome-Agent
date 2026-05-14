@@ -2,6 +2,16 @@ import pytest
 from src.agent.prompts import get_prompt, UNIFIED_SYSTEM_PROMPT
 
 
+class TestClassifyIntentRemoved:
+    """Router module has been removed. Intent classification is now handled by the LLM."""
+
+    def test_no_router_module_exists(self):
+        """Verify router.py was removed — import should fail."""
+        import importlib
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("src.agent.router")
+
+
 class TestUnifiedPrompt:
     def test_get_prompt_returns_unified_regardless_of_mode(self):
         for mode in ["chat", "compare", "decision", "market_analysis", "unknown", None]:

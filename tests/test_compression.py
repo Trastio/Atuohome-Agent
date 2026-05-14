@@ -61,12 +61,13 @@ class TestMainAgentMicroCompact:
 
 
 class TestMainAgentAutoCompact:
-    def test_keeps_system_plus_recent(self):
+    @pytest.mark.asyncio
+    async def test_keeps_system_plus_recent(self):
         msgs = _make_messages(n_tools=8)
         strategy = MainAgentCompression(auto_keep_recent=5)
-        result = strategy.auto_compact(msgs)
+        result = await strategy.auto_compact(msgs)
         assert result[0]["role"] == "system"
-        assert len(result) <= 6  # system + 5 recent
+        assert len(result) <= 7  # system + summary + 5 recent
 
     def test_should_auto_compact_above_threshold(self):
         msgs = [{"role": "user", "content": "x" * 1000}] * 500
@@ -77,6 +78,14 @@ class TestMainAgentAutoCompact:
         msgs = _make_messages(n_tools=2)
         strategy = MainAgentCompression(auto_threshold_chars=999_999)
         assert strategy.should_auto_compact(msgs) is False
+
+    @pytest.mark.asyncio
+    async def test_no_summary_without_llm(self):
+        msgs = _make_messages(n_tools=8)
+        strategy = MainAgentCompression(auto_keep_recent=5, llm_client=None)
+        result = await strategy.auto_compact(msgs)
+        summary_msgs = [m for m in result if m.get("content") and "对话摘要" in m.get("content", "")]
+        assert len(summary_msgs) == 0  # no LLM → no summary
 
 
 class TestSubagentMicroCompact:
@@ -90,20 +99,21 @@ class TestSubagentMicroCompact:
 
 
 class TestSubagentAutoCompact:
-    def test_truncates_to_keep_last(self):
+    @pytest.mark.asyncio
+    async def test_truncates_to_keep_last(self):
         msgs = _make_messages(n_tools=5)
         strategy = SubagentCompression(auto_max_messages=8, auto_keep_last=4)
-        result = strategy.auto_compact(msgs)
+        result = await strategy.auto_compact(msgs)
         assert len(result) <= 5  # system + keep_last(4)
         assert result[0]["role"] == "system"
 
     def test_should_auto_compact_by_message_count(self):
-        msgs = _make_messages(n_tools=5)  # 19 messages
+        msgs = _make_messages(n_tools=5)
         strategy = SubagentCompression(auto_max_messages=8, auto_keep_last=4)
         assert strategy.should_auto_compact(msgs) is True
 
     def test_should_not_auto_compact_short(self):
-        msgs = _make_messages(n_tools=1)  # 6 messages
+        msgs = _make_messages(n_tools=1)
         strategy = SubagentCompression(auto_max_messages=8, auto_keep_last=4)
         assert strategy.should_auto_compact(msgs) is False
 
@@ -136,7 +146,6 @@ class TestFixMessagePairs:
         assert len(tool_msgs) == 1
 
     def test_multi_tool_partial_survival(self):
-        """Assistant with 3 tool_calls, only 1 result survives — keeps both."""
         msgs = [
             AgentMessage.make_system("sys"),
             AgentMessage.make_assistant_with_tools([
@@ -151,11 +160,10 @@ class TestFixMessagePairs:
         result = _fix_message_pairs(msgs)
         assistants = [m for m in result if m.get("role") == "assistant"]
         tool_msgs = [m for m in result if m.get("role") == "tool"]
-        assert len(assistants) == 1  # assistant kept (partial match)
-        assert len(tool_msgs) == 1  # only call_b result kept
+        assert len(assistants) == 1
+        assert len(tool_msgs) == 1
 
     def test_cascade_orphan_cleanup(self):
-        """Removing orphan tool result exposes orphan assistant, which then gets removed."""
         msgs = [
             AgentMessage.make_system("sys"),
             AgentMessage.make_assistant_with_tools([
@@ -164,21 +172,22 @@ class TestFixMessagePairs:
             AgentMessage.make_user("hello"),
         ]
         result = _fix_message_pairs(msgs)
-        # assistant had tool_calls but no results at all — should be removed
         assistants = [m for m in result if m.get("role") == "assistant" and m.get("tool_calls")]
         assert len(assistants) == 0
 
 
 class TestCompressMessages:
-    def test_only_micro_when_below_auto_threshold(self):
+    @pytest.mark.asyncio
+    async def test_only_micro_when_below_auto_threshold(self):
         msgs = _make_messages(n_tools=3, tool_result_size=600)
         strategy = MainAgentCompression(micro_keep_recent=5, micro_min_length=500,
                                         auto_threshold_chars=999_999)
-        result = compress_messages(msgs, strategy)
+        result = await compress_messages(msgs, strategy)
         assert result[0]["role"] == "system"
 
-    def test_auto_triggers_when_above_threshold(self):
+    @pytest.mark.asyncio
+    async def test_auto_triggers_when_above_threshold(self):
         msgs = [{"role": "user", "content": "x" * 1000}] * 500
         strategy = MainAgentCompression(auto_threshold_chars=100_000, auto_keep_recent=10)
-        result = compress_messages(msgs, strategy)
-        assert len(result) <= 11  # system (if any) + 10 recent
+        result = await compress_messages(msgs, strategy)
+        assert len(result) <= 12  # system + summary + 10 recent

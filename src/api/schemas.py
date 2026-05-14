@@ -5,11 +5,9 @@ from typing import Optional
 class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     message: str = Field(max_length=5000)
-    mode: Optional[str] = None  # Deprecated: LLM now decides intent autonomously
 
 
 class ChatSessionCreate(BaseModel):
-    mode: Optional[str] = "chat"
     user_id: Optional[str] = "default"
 
 

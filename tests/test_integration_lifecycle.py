@@ -9,9 +9,10 @@ class TestModeDeprecation:
         assert get_prompt("compare") == UNIFIED_SYSTEM_PROMPT
         assert get_prompt("decision") == UNIFIED_SYSTEM_PROMPT
 
-    def test_classify_intent_deprecated(self):
-        from src.agent.router import classify_intent
-        assert classify_intent("元UP和启源Q05哪个好") == "unified"
+    def test_classify_intent_removed(self):
+        import importlib
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module("src.agent.router")
 
 
 class TestComponentIsolation:
@@ -25,10 +26,11 @@ class TestComponentIsolation:
         loader = SkillLoader(skills_dir=str(tmp_path))
         assert "test" in loader.skills
 
-    def test_task_manager_independent(self, tmp_path):
+    @pytest.mark.asyncio
+    async def test_task_manager_independent(self, tmp_path):
         from src.agent.task_manager import TaskManager
         mgr = TaskManager(tasks_dir=str(tmp_path))
-        task = mgr.create(subject="test")
+        task = await mgr.create(subject="test")
         assert task.id == 1
 
     def test_background_manager_independent(self):

@@ -34,8 +34,8 @@ class AgentLoop:
         if not self.messages and system_prompt:
             self.messages.append(AgentMessage.make_system(system_prompt))
 
-    def _maybe_compress(self):
-        compressed = compress_messages(self.messages, self._compression)
+    async def _maybe_compress(self):
+        compressed = await compress_messages(self.messages, self._compression)
         if len(compressed) < len(self.messages):
             logger.info("Context compressed: %d -> %d messages",
                         len(self.messages), len(compressed))
@@ -49,7 +49,7 @@ class AgentLoop:
         loop_count = 0
         while loop_count < MAX_LOOP:
             loop_count += 1
-            self._maybe_compress()
+            await self._maybe_compress()
             response = await self.llm.chat_nonstream(
                 messages=self.messages,
                 tools=self.tools if self.tools else None,
@@ -113,7 +113,7 @@ class AgentLoop:
         loop_count = 0
         while loop_count < MAX_LOOP:
             loop_count += 1
-            self._maybe_compress()
+            await self._maybe_compress()
             try:
                 response_stream = self.llm.chat_stream(
                     messages=self.messages,
@@ -309,7 +309,7 @@ class AgentLoop:
     async def _execute_tool(self, tc: ToolCall) -> ToolResult:
         if tc.name == "compact_conversation":
             if hasattr(self._compression, "manual_compact"):
-                self.messages = self._compression.manual_compact(self.messages)
+                self.messages = await self._compression.manual_compact(self.messages)
                 return ToolResult(tool_call_id=tc.id, name=tc.name,
                                   content=json.dumps({"status": "ok",
                                                       "message": "对话已压缩",

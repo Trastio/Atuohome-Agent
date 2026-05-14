@@ -1,3 +1,4 @@
+import os
 from contextlib import contextmanager
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
@@ -6,10 +7,16 @@ from src.models.orm import Base
 _engine = None
 _SessionLocal = None
 
+DEFAULT_DB_URL = "sqlite:///data/autohome.db"
 
-def init_db(db_url: str = "sqlite:///data/autohome.db"):
+
+def init_db(db_url: str = ""):
     global _engine, _SessionLocal
-    _engine = create_engine(db_url, echo=False)
+    url = db_url or os.environ.get("DATABASE_URL", DEFAULT_DB_URL)
+    connect_args = {}
+    if url.startswith("sqlite"):
+        connect_args["check_same_thread"] = False
+    _engine = create_engine(url, echo=False, connect_args=connect_args)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     Base.metadata.create_all(_engine)
 

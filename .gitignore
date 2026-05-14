@@ -1,3 +1,10 @@
 .worktrees/
 __pycache__/
 *.pyc
+.env
+.idea/
+.pytest_cache/
+.tasks/
+.transcripts/
+*.egg-info/
+*.db

@@ -5,8 +5,17 @@ import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.nlp.llm_client import BaseLLMClient
 
 logger = logging.getLogger(__name__)
+
+_SUMMARY_PROMPT = (
+    "请总结以下对话的关键信息，包含：用户主要需求、已完成操作、当前讨论重点、"
+    "需记住的关键数据（如车型名、价格、配置差异等）。用简洁的中文回答，不超过300字。"
+)
 
 
 class CompressionStrategy(ABC):
@@ -15,7 +24,7 @@ class CompressionStrategy(ABC):
         ...
 
     @abstractmethod
-    def auto_compact(self, messages: list[dict]) -> list[dict]:
+    async def auto_compact(self, messages: list[dict]) -> list[dict]:
         ...
 
     def should_auto_compact(self, messages: list[dict]) -> bool:
@@ -30,12 +39,14 @@ class MainAgentCompression(CompressionStrategy):
         auto_threshold_chars: int = 400_000,
         auto_keep_recent: int = 15,
         transcript_dir: str = ".transcripts",
+        llm_client: BaseLLMClient | None = None,
     ):
         self.micro_keep_recent = micro_keep_recent
         self.micro_min_length = micro_min_length
         self.auto_threshold_chars = auto_threshold_chars
         self.auto_keep_recent = auto_keep_recent
         self.transcript_dir = Path(transcript_dir)
+        self._llm = llm_client
 
     def micro_compact(self, messages: list[dict]) -> list[dict]:
         result = list(messages)
@@ -57,24 +68,78 @@ class MainAgentCompression(CompressionStrategy):
         total = sum(len(str(m)) for m in messages)
         return total > self.auto_threshold_chars
 
-    def auto_compact(self, messages: list[dict]) -> list[dict]:
+    async def auto_compact(self, messages: list[dict]) -> list[dict]:
         self._save_transcript(messages)
         system_msg = (
             messages[0] if messages and messages[0].get("role") == "system" else None
         )
         keep = (
-            messages[-self.auto_keep_recent :]
+            messages[-self.auto_keep_recent:]
             if len(messages) > self.auto_keep_recent
             else list(messages)
         )
+
+        # Generate LLM summary of dropped messages
+        summary_text = await self._generate_summary(messages, keep)
+
         result = []
         if system_msg is not None and not any(m is system_msg for m in keep):
             result.append(system_msg)
+        if summary_text:
+            from src.agent.types import AgentMessage
+            result.append(AgentMessage.make_system(
+                f"[对话摘要]\n{summary_text}"
+            ))
         result.extend(keep)
         return _fix_message_pairs(result)
 
-    def manual_compact(self, messages: list[dict]) -> list[dict]:
-        return self.auto_compact(messages)
+    async def manual_compact(self, messages: list[dict]) -> list[dict]:
+        return await self.auto_compact(messages)
+
+    async def _generate_summary(
+        self, all_messages: list[dict], keep_messages: list[dict]
+    ) -> str | None:
+        if self._llm is None:
+            return None
+
+        keep_ids = {id(m) for m in keep_messages}
+        dropped = [m for m in all_messages if id(m) not in keep_ids
+                   and m.get("role") != "system"]
+        if len(dropped) < 3:
+            return None
+
+        summary_parts = []
+        for m in dropped[:20]:
+            role = m.get("role", "")
+            content = m.get("content", "")
+            if role == "user" and content:
+                summary_parts.append(f"用户: {content[:200]}")
+            elif role == "assistant" and content:
+                summary_parts.append(f"助手: {content[:200]}")
+            elif role == "tool":
+                name = m.get("name", "tool")
+                summary_parts.append(f"工具结果({name}): {content[:150]}")
+
+        if not summary_parts:
+            return None
+
+        conversation_text = "\n".join(summary_parts)
+        if len(conversation_text) > 3000:
+            conversation_text = conversation_text[:3000] + "..."
+
+        try:
+            resp = await self._llm.chat_nonstream(
+                messages=[
+                    {"role": "system", "content": _SUMMARY_PROMPT},
+                    {"role": "user", "content": conversation_text},
+                ],
+            )
+            choices = resp.get("choices", [])
+            if choices:
+                return choices[0].get("message", {}).get("content", "").strip()
+        except Exception as e:
+            logger.warning("LLM summary generation failed: %s", e)
+        return None
 
     def _save_transcript(self, messages: list[dict]):
         try:
@@ -118,12 +183,12 @@ class SubagentCompression(CompressionStrategy):
     def should_auto_compact(self, messages: list[dict]) -> bool:
         return len(messages) > self.auto_max_messages
 
-    def auto_compact(self, messages: list[dict]) -> list[dict]:
+    async def auto_compact(self, messages: list[dict]) -> list[dict]:
         system_msg = (
             messages[0] if messages and messages[0].get("role") == "system" else None
         )
         keep = (
-            messages[-self.auto_keep_last :]
+            messages[-self.auto_keep_last:]
             if len(messages) > self.auto_keep_last
             else list(messages)
         )
@@ -136,14 +201,8 @@ class SubagentCompression(CompressionStrategy):
 
 def _fix_message_pairs(messages: list[dict]) -> list[dict]:
     messages = list(messages)
-    for _ in range(3):  # iterate until stable (orphan cascading)
+    for _ in range(3):
         changed = False
-        # Collect tool result IDs
-        result_tool_ids = set()
-        for m in messages:
-            if m.get("role") == "tool":
-                result_tool_ids.add(m.get("tool_call_id"))
-        # Remove orphan tool results (no matching assistant tool_call)
         orphan_ids = set()
         for m in messages:
             if m.get("role") == "tool":
@@ -158,7 +217,6 @@ def _fix_message_pairs(messages: list[dict]) -> list[dict]:
                 if not (m.get("role") == "tool" and m.get("tool_call_id") in orphan_ids)
             ]
             changed = True
-        # Remove orphan assistant messages (tool_calls whose results were all removed)
         result_tool_ids = set()
         for m in messages:
             if m.get("role") == "tool":
@@ -179,10 +237,10 @@ def _fix_message_pairs(messages: list[dict]) -> list[dict]:
     return messages
 
 
-def compress_messages(
+async def compress_messages(
     messages: list[dict], strategy: CompressionStrategy
 ) -> list[dict]:
     result = strategy.micro_compact(messages)
     if strategy.should_auto_compact(result):
-        result = strategy.auto_compact(result)
+        result = await strategy.auto_compact(result)
     return result
