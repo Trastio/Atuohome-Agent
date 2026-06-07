@@ -39,8 +39,7 @@ htmlcov/
 data/
 
 # Claude Code local settings
-.claude/settings.local.json
-.claude/memory/
+.claude/
 
 # Task tracking
 .tasks/
