@@ -1,10 +1,53 @@
-.worktrees/
-__pycache__/
-*.pyc
+# Environment & Secrets
 .env
+.secrets
+.secrets.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+*.egg
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
 .idea/
+.vscode/
+*.swp
+*.swo
+
+# Testing & Coverage
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Data directories
+data/
+
+# Claude Code local settings
+.claude/settings.local.json
+.claude/memory/
+
+# Task tracking
 .tasks/
 .transcripts/
-*.egg-info/
-*.db
+.worktrees/
+
+# OS files
+.DS_Store
+Thumbs.db
+*.log
